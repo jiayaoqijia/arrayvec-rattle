@@ -1,0 +1,22 @@
+-- Copyright 2026 The arrayvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the contracts say is in the words of Rattle's own library, so that an `ArrayVec` can stand wherever a
+-- `Vec` does, and an `ArrayString` wherever a `String` does. This names them, and adds `OrDrops`.
+pub mod Dropping
+pub mod Lemmas
+pub from Dropping use *
+pub use Rattle.alloc.specs.Vec as vec
+pub use Rattle.core.specs.Sequences.Slice as slice
+pub use Rattle.core.specs.Sequences.Slice.Bound as bound
+pub use Rattle.core.specs.Text.Str as str
+pub use Rattle.core.specs.Text.Utf8 as utf8
+pub use Rattle.core.specs.Text.Utf8Error as utf8_error
+pub use Rattle.core.specs.Traits.Clone as clone
+pub use Rattle.core.specs.Traits.Cmp as cmp
+pub use Rattle.core.specs.Traits.Hash as hash
+pub use Rattle.core.specs.Traits.Iterator as iter
+pub use Rattle.core.specs.Traits.Iterator.Remaining as remaining
+pub use Rattle.alloc.specs.Retaining as retaining
+pub use Rattle.core.specs.Unsafe.Slot as slot
+pub from native.List use get_elem?, replicate

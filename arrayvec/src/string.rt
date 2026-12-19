@@ -1,0 +1,378 @@
+// Copyright 2026 The arrayvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Text of up to `CAP` bytes, in place.
+
+use crate::{ArrayVec, CapacityError};
+use std::cmp::Ordering;
+use std::fmt::{self, Debug, Display, Formatter};
+use std::hash::{Hash, Hasher};
+use std::marker::Model;
+use std::ops::DerefStr;
+use std::str::{self, FromStr, Utf8Error};
+
+/// A contract sees the list of its bytes. They are always UTF-8, which `as_bytes` ensures.
+#[derive(Drop)]
+pub struct ArrayString<const CAP: usize> {
+    bytes: ArrayVec<u8, CAP>,
+
+    ghost is_utf8: { specs.str.is_utf8 bytes ≡ true },
+}
+
+impl<const CAP: usize> Model for ArrayString<CAP> {
+    ghost Value = { List ℕ };
+    ghost ArrayString = { λ bytes. bytes };
+}
+
+impl<const CAP: usize> ArrayString<CAP> {
+    #[inline]
+    pub fn new() -> ArrayString<CAP>
+        ensures { result ≡ [] }
+    {
+        ArrayString { bytes: ArrayVec::new() }
+    }
+
+    /// It fails if the text is longer than `CAP` bytes, and gives it back.
+    #[inline]
+    pub fn from(text: &str) -> Result<ArrayString<CAP>, CapacityError<&str>>
+        ensures {
+            elim result [
+                | Ok made ↦ length text.now ≤ CAP × (made ≡ text.now)
+                | Err refused ↦ CAP < length text.now × (refused ≡ text)
+            ]
+        }
+    {
+        let mut made = ArrayString::new();
+        match made.try_push_str(text) {
+            Ok(()) => Ok(made),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// It fails if the bytes aren't UTF-8.
+    pub fn from_byte_string(bytes: &[u8; CAP]) -> Result<ArrayString<CAP>, Utf8Error>
+        ensures {
+            elim result [
+                | Ok made ↦ specs.utf8.IsUtf8 bytes.now × (made ≡ bytes.now)
+                | Err error ↦
+                    ¬ (specs.utf8.IsUtf8 bytes.now)
+                    × specs.utf8_error.IsError bytes.now error.valid_up_to error.error_len
+            ]
+        }
+    {
+        match str::from_utf8(bytes) {
+            Ok(_) => Ok(ArrayString { bytes: ArrayVec::from_array(*bytes) }),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// `CAP` zero bytes.
+    #[inline]
+    pub fn zero_filled() -> ArrayString<CAP>
+        ensures { result ≡ specs.replicate CAP 0 }
+    {
+        ArrayString { bytes: ArrayVec::from_array([0; CAP]) }
+    }
+
+    /// In bytes.
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures is { result ≡ length self.now }
+        ensures fits { result ≤ CAP }
+    {
+        self.bytes.len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.bytes.is_empty()
+    }
+
+    #[inline]
+    pub fn capacity(&self) -> usize
+        ensures is { result ≡ CAP }
+        ensures fits { length self.now ≤ CAP }
+    {
+        self.bytes.capacity()
+    }
+
+    #[inline]
+    pub fn is_full(&self) -> bool
+        ensures { result ≡ eqb (length self.now) CAP }
+    {
+        self.bytes.is_full()
+    }
+
+    /// How many more bytes fit.
+    #[inline]
+    pub fn remaining_capacity(&self) -> usize
+        ensures { length self.now + result ≡ CAP }
+    {
+        self.bytes.remaining_capacity()
+    }
+
+    #[inline]
+    pub fn as_bytes(&self) -> &[u8]
+        ensures same { result.now ≡ self.now }
+        ensures is_utf8 { specs.utf8.IsUtf8 self.now }
+    {
+        self.bytes.as_slice()
+    }
+
+    #[inline]
+    pub fn as_str(&self) -> &str
+        ensures { result.now ≡ self.now }
+        ensures is_utf8 { specs.str.is_utf8 self.now ≡ true }
+    {
+        unsafe { str::from_utf8_unchecked(self.bytes.as_slice()) }
+    }
+
+    /// Adds a character at the end. It panics if there is no room.
+    #[inline]
+    pub fn push(&mut self, character: char)
+        ensures adds { self.new ≡ self.old ++ specs.utf8.encode character }
+        ensures had_room { length self.old + length (specs.utf8.encode character) ≤ CAP }
+        panics_only_if { CAP < length self.old + length (specs.utf8.encode character) }
+    {
+        match self.try_push(character) {
+            Ok(()) => {}
+            Err(_) => panic!("insufficient capacity"),
+        }
+    }
+
+    /// Adds a character at the end. If there is no room, it gives the character back.
+    #[inline]
+    pub fn try_push(&mut self, character: char) -> Result<(), CapacityError<char>>
+        ensures {
+            elim result [
+                | Ok _ ↦
+                    length self.old + length (specs.utf8.encode character) ≤ CAP
+                    × (self.new ≡ self.old ++ specs.utf8.encode character)
+                | Err refused ↦
+                    CAP < length self.old + length (specs.utf8.encode character)
+                    × (refused ≡ character) × (self.new ≡ self.old)
+            ]
+        }
+    {
+        if (character as u32) < 0x80 {
+            return match self.bytes.try_push(character as u8) {
+                Ok(()) => Ok(()),
+                Err(_) => Err(CapacityError::new(character)),
+            };
+        }
+        match self.try_push_str(character.encode_utf8(&mut [0; 4])) {
+            Ok(()) => Ok(()),
+            Err(_) => Err(CapacityError::new(character)),
+        }
+    }
+
+    /// Adds text at the end. It panics if there is no room for all of it.
+    #[inline]
+    pub fn push_str(&mut self, text: &str)
+        ensures adds { self.new ≡ self.old ++ text.now }
+        ensures had_room { length self.old + length text.now ≤ CAP }
+        panics_only_if { CAP < length self.old + length text.now }
+    {
+        match self.try_push_str(text) {
+            Ok(()) => {}
+            Err(_) => panic!("insufficient capacity"),
+        }
+    }
+
+    /// Adds text at the end. If there is no room for all of it, nothing changes, and it gives the text back.
+    #[inline]
+    pub fn try_push_str<'a>(&mut self, text: &'a str) -> Result<(), CapacityError<&'a str>>
+        ensures {
+            elim result [
+                | Ok _ ↦ length self.old + length text.now ≤ CAP × (self.new ≡ self.old ++ text.now)
+                | Err refused ↦
+                    CAP < length self.old + length text.now × (refused ≡ text) × (self.new ≡ self.old)
+            ]
+        }
+    {
+        match self.bytes.try_extend_from_slice(text.as_bytes()) {
+            Ok(()) => Ok(()),
+            Err(_) => Err(CapacityError::new(text)),
+        }
+    }
+
+    /// Removes the last character.
+    pub fn pop(&mut self) -> Option<char>
+        ensures { specs.utf8.Takes specs.utf8.IsLast self.old result self.new }
+    {
+        let mut chars = self.as_str().chars();
+        let last = chars.next_back();
+        let len = chars.as_str().as_bytes().len();
+        self.bytes.truncate(len);
+        last
+    }
+
+    /// Keeps the first `len` bytes. It panics if that cuts a character.
+    #[inline]
+    pub fn truncate(&mut self, len: usize)
+        ensures { self.new ≡ take len self.old }
+        panics_only_if { len < length self.old × ¬ (specs.str.IsBoundary self.old len) }
+    {
+        if len < self.len() {
+            self.as_str().split_at(len);
+            self.bytes.truncate(len);
+        }
+    }
+
+    /// Removes the character that starts at the byte `index`. It panics if none does.
+    pub fn remove(&mut self, index: usize) -> char
+        ensures {
+            (rest : List ℕ)
+            × specs.utf8.IsFirst (drop index self.old) result rest
+            × (self.new ≡ take index self.old ++ rest)
+        }
+        panics_only_if { ¬ (specs.str.IsBoundary self.old index) ⊎ (index ≡ length self.old) }
+    {
+        let mut chars = self.as_str().split_at(index).1.chars();
+        let Some(first) = chars.next() else {
+            panic!("cannot remove a char from the end of a string")
+        };
+        let left = chars.as_str().as_bytes().len();
+        let len = self.bytes.len();
+        core::slice::copy_run(self.bytes.as_mut_slice(), len - left, index, left);
+        self.bytes.truncate(index + left);
+        first
+    }
+
+    #[inline]
+    pub fn clear(&mut self)
+        ensures { self.new ≡ [] }
+    {
+        self.bytes.clear();
+    }
+}
+
+impl<const CAP: usize> DerefStr for ArrayString<CAP> {
+    ghost has_text = { λ it text. text ≡ it };
+
+    #[inline]
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl<const CAP: usize> AsStr for ArrayString<CAP> {
+    ghost as_ref_gives = { λ it text. text ≡ it };
+
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl<const CAP: usize> Default for ArrayString<CAP> {
+    ghost is_default = { λ it. it ≡ [] };
+
+    #[inline]
+    fn default() -> ArrayString<CAP> {
+        ArrayString::new()
+    }
+}
+
+impl<const CAP: usize> Clone for ArrayString<CAP> {
+    ghost is_clone = { specs.clone.Equal };
+    ghost exact = { specs.clone.always };
+
+    #[inline]
+    fn clone(&self) -> ArrayString<CAP> {
+        ArrayString { bytes: self.bytes.clone() }
+    }
+}
+
+impl<const CAP: usize> FromStr for ArrayString<CAP> {
+    type Err = CapacityError;
+
+    ghost from_str_gives = {
+        λ text result. elim result [ Ok made ↦ length text ≤ CAP × (made ≡ text) | Err _ ↦ CAP < length text ]
+    };
+
+    fn from_str(text: &str) -> Result<ArrayString<CAP>, CapacityError> {
+        match ArrayString::from(text) {
+            Ok(made) => Ok(made),
+            Err(error) => Err(error.simplify()),
+        }
+    }
+}
+
+impl<'a, const CAP: usize> TryFrom<&'a str> for ArrayString<CAP> {
+    type Error = CapacityError<&'a str>;
+
+    ghost try_from_gives = {
+        λ text result. elim result [
+            | Ok made ↦ length text.now ≤ CAP × (made ≡ text.now)
+            | Err refused ↦ CAP < length text.now × (refused ≡ text)
+        ]
+    };
+
+    fn try_from(text: &'a str) -> Result<ArrayString<CAP>, CapacityError<&'a str>> {
+        ArrayString::from(text)
+    }
+}
+
+impl<const CAP: usize> PartialEq for ArrayString<CAP> {
+    ghost eq = { λ x y. specs.cmp.text_eq x y };
+
+    #[inline]
+    fn eq(&self, other: &ArrayString<CAP>) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl<const CAP: usize> Eq for ArrayString<CAP> {}
+
+impl<const CAP: usize> PartialOrd for ArrayString<CAP> {
+    ghost partial_cmp = { λ x y. Some (specs.cmp.text_cmp x y) };
+
+    #[inline]
+    fn partial_cmp(&self, other: &ArrayString<CAP>) -> Option<Ordering> {
+        self.as_str().partial_cmp(&other.as_str())
+    }
+}
+
+impl<const CAP: usize> Ord for ArrayString<CAP> {
+    ghost cmp = { λ x y. specs.cmp.text_cmp x y };
+
+    #[inline]
+    fn cmp(&self, other: &ArrayString<CAP>) -> Ordering {
+        self.as_str().cmp(&other.as_str())
+    }
+}
+
+impl<const CAP: usize> Hash for ArrayString<CAP> {
+    ghost hash = { specs.hash.text };
+
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
+    }
+}
+
+impl<const CAP: usize> Debug for ArrayString<CAP> {
+    #[partial]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        Debug::fmt(&self.as_str(), f)
+    }
+}
+
+impl<const CAP: usize> Display for ArrayString<CAP> {
+    #[partial]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Text that doesn't fit is an error, and then nothing changes.
+impl<const CAP: usize> fmt::Write for ArrayString<CAP> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        match self.try_push_str(text) {
+            Ok(()) => Ok(()),
+            Err(_) => Err(fmt::Error),
+        }
+    }
+}

@@ -1,0 +1,34 @@
+-- Copyright 2026 The arrayvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What callers of `retain` need in their own proofs.
+mod Lemmas {𝓁} where
+
+from Rattle.alloc.specs.Retaining {𝓁} use RetainsChanged
+from RattleOwnership.References use MutValue
+from std.Bool use Bool, cond
+from std.List use List, [], ◌∷◌
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+-- The items that pass a test, in order.
+abbrev pub passing : {A : Type 0} → (test : A → Bool) → List A → List A
+passing _ [] = []
+passing test (x ∷ rest) = cond (test x) (x ∷ passing test rest) (passing test rest)
+
+mod _ {A : Type 0} where
+  -- A closure that answers with a test, and leaves its items as they were, keeps the items that pass.
+  pub kept_by : {State : Type 0} {gives : State → MutValue A → Bool → State → Type 𝓁}
+      (state : State) (items kept : List A)
+      → RetainsChanged gives state items kept
+      → (test : A → Bool)
+      → ((now next : State) (item : MutValue A) (is_kept : Bool) → gives now item is_kept next
+        → (is_kept ≡ test item.old) × (item.new ≡ item.old))
+      → kept ≡ passing test items
+  kept_by _ [] _ retains _ _ = retains.lower
+  kept_by state (x ∷ rest) _ (changed, is_kept, next, later, gave, retains, is) test tells =
+      let (answer, same) = tells state next (record { old = x; new = changed }) is_kept gave in
+      let after = kept_by next rest later retains test tells in
+      is
+      ∙ ap (λ b. cond b (changed ∷ later) later) answer
+      ∙ ap (λ it. cond (test x) (it ∷ later) later) same
+      ∙ ap (λ it. cond (test x) (x ∷ it) it) after

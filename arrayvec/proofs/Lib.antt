@@ -1,0 +1,124 @@
+-- Copyright 2026 The arrayvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Buffer
+pub mod Cutting
+pub mod Filling
+pub mod Moving
+pub mod Runs
+pub mod Staying
+pub mod Texts
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+pub from Rattle.arrayvec.crate.proofs.Buffer use
+    drop_range-loop-index-preserved,
+    drop_range-returns-clause-keeps,
+    impl-ArrayVec-T-CAP-2-truncate-invariant_of-self,
+    impl-ArrayVec-T-CAP-2-truncate-returns-clause-drops,
+    impl-ArrayVec-T-CAP-2-truncate-returns-clause-keeps,
+    impl-ArrayVec-T-CAP-2-truncate-returns-then-len-end-clause-drops,
+    impl-ArrayVec-T-CAP-2-truncate-returns-then-len-end-clause-keeps,
+    impl-ArrayVec-T-CAP-as_mut_slice-invariant_of-self,
+    impl-ArrayVec-T-CAP-as_mut_slice-returns-clause-after,
+    impl-ArrayVec-T-CAP-as_mut_slice-returns-clause-before,
+    impl-ArrayVec-T-CAP-as_mut_slice-values_mut-requires,
+    impl-ArrayVec-T-CAP-as_slice-returns,
+    impl-ArrayVec-T-CAP-as_slice-values-requires,
+    impl-ArrayVec-T-CAP-capacity-returns-clause-fits,
+    impl-ArrayVec-T-CAP-from_array-invariant_of-result,
+    impl-ArrayVec-T-CAP-from_array-returns,
+    impl-ArrayVec-T-CAP-is_full-returns,
+    impl-ArrayVec-T-CAP-len-returns-clause-is,
+    impl-ArrayVec-T-CAP-pop-invariant_of-self,
+    impl-ArrayVec-T-CAP-pop-returns-clause-last,
+    impl-ArrayVec-T-CAP-pop-returns-clause-rest,
+    impl-ArrayVec-T-CAP-put-in_bounds-self-slots,
+    impl-ArrayVec-T-CAP-put-invariant_of-self,
+    impl-ArrayVec-T-CAP-put-overflow_add-len,
+    impl-ArrayVec-T-CAP-put-returns,
+    impl-ArrayVec-T-CAP-put_at-in_bounds-self-slots,
+    impl-ArrayVec-T-CAP-put_at-invariant_of-self,
+    impl-ArrayVec-T-CAP-put_at-move_within-requires-clause-source_fits,
+    impl-ArrayVec-T-CAP-put_at-move_within-requires-clause-target_fits,
+    impl-ArrayVec-T-CAP-put_at-overflow_add-index,
+    impl-ArrayVec-T-CAP-put_at-overflow_add-len,
+    impl-ArrayVec-T-CAP-put_at-overflow_sub-len,
+    impl-ArrayVec-T-CAP-put_at-returns,
+    impl-ArrayVec-T-CAP-swap_out-get_mut-requires,
+    impl-ArrayVec-T-CAP-swap_out-in_bounds-self-slots-2,
+    impl-ArrayVec-T-CAP-swap_out-invariant_of-self,
+    impl-ArrayVec-T-CAP-swap_out-invariant_of-self-2,
+    impl-ArrayVec-T-CAP-swap_out-returns,
+    impl-ArrayVec-T-CAP-swap_out-returns-clause-rest,
+    impl-ArrayVec-T-CAP-swap_out-returns-then-index-len,
+    impl-ArrayVec-T-CAP-swap_out-returns-then-index-len-clause-rest,
+    impl-ArrayVec-T-CAP-take_array-returns-clause-takes,
+    impl-ArrayVec-T-CAP-take_array-take_array-requires,
+    impl-ArrayVec-T-CAP-take_at-in_bounds-self-slots,
+    impl-ArrayVec-T-CAP-take_at-invariant_of-self,
+    impl-ArrayVec-T-CAP-take_at-move_within-requires-clause-source_fits,
+    impl-ArrayVec-T-CAP-take_at-move_within-requires-clause-target_fits,
+    impl-ArrayVec-T-CAP-take_at-overflow_add-index,
+    impl-ArrayVec-T-CAP-take_at-overflow_sub-len,
+    impl-ArrayVec-T-CAP-take_at-overflow_sub-len-2,
+    impl-ArrayVec-T-CAP-take_at-returns,
+    impl-ArrayVec-T-CAP-take_at-returns-clause-rest,
+    impl-ArrayVec-T-CAP-take_at-take-element-requires,
+    impl-ArrayVec-T-CAP-try_extend_from_slice-copy_from-requires,
+    impl-ArrayVec-T-CAP-try_extend_from_slice-invariant_of-self,
+    impl-ArrayVec-T-CAP-try_extend_from_slice-returns,
+    impl-ArrayVec-T-CAP-try_extend_from_slice-returns-then-count-eq0,
+    impl-ArrayVec-T-CAP-try_extend_from_slice-split_at_mut-2-requires
+pub from Rattle.arrayvec.crate.proofs.Cutting use
+    impl-ArrayVec-T-CAP-cut_out-invariant_of-self,
+    impl-ArrayVec-T-CAP-cut_out-move_from-requires,
+    impl-ArrayVec-T-CAP-cut_out-move_within-requires-clause-source_fits,
+    impl-ArrayVec-T-CAP-cut_out-move_within-requires-clause-target_fits,
+    impl-ArrayVec-T-CAP-cut_out-over-requires,
+    impl-ArrayVec-T-CAP-cut_out-overflow_sub-len,
+    impl-ArrayVec-T-CAP-cut_out-overflow_sub-len-2,
+    impl-ArrayVec-T-CAP-cut_out-returns-clause-keeps,
+    impl-ArrayVec-T-CAP-cut_out-returns-clause-takes,
+    impl-ArrayVec-T-CAP-cut_out-split_at_mut-2-requires,
+    impl-ArrayVec-T-CAP-cut_out-split_at_mut-3-requires,
+    impl-ArrayVec-T-CAP-cut_out-split_at_mut-requires,
+    traits-clones_in_slots-returns-clause-clones,
+    traits-clones_in_slots-returns-clause-full
+pub from Rattle.arrayvec.crate.proofs.Filling use
+    traits-impl-ArrayVec-T-CAP-push_all-loop-items-init,
+    traits-impl-ArrayVec-T-CAP-push_all-loop-items-preserved,
+    traits-impl-ArrayVec-T-CAP-push_all-returns,
+    traits-impl-io-Write-for-ArrayVec-u8-CAP-write-returns
+pub from Rattle.arrayvec.crate.proofs.Moving use
+    into_iter-impl-DoubleEndedIterator-for-IntoIter-T-CAP-next_back-invariant_of-self,
+    into_iter-impl-DoubleEndedIterator-for-IntoIter-T-CAP-next_back-returns,
+    into_iter-impl-Drop-for-IntoIter-T-CAP-drop-returns,
+    into_iter-impl-IntoIter-T-CAP-as_slice-returns,
+    into_iter-impl-IntoIter-T-CAP-as_slice-values-requires,
+    into_iter-impl-IntoIter-T-CAP-left-returns-clause-is,
+    into_iter-impl-Iterator-for-IntoIter-T-CAP-next-invariant_of-self,
+    into_iter-impl-Iterator-for-IntoIter-T-CAP-next-returns
+pub from Rattle.arrayvec.crate.proofs.Staying use
+    impl-ArrayVec-T-CAP-2-retain-returns-clause-retains,
+    retaining-retain-clear-requires,
+    retaining-retain-loop-index-init,
+    retaining-retain-loop-index-preserved,
+    retaining-retain-returns-clause-full,
+    retaining-retain-returns-clause-retains,
+    retaining-retain-take-value-requires
+pub from Rattle.arrayvec.crate.proofs.Texts use
+    string-impl-ArrayString-CAP-as_bytes-returns-clause-is_utf8,
+    string-impl-ArrayString-CAP-as_str-from_utf8_unchecked-requires,
+    string-impl-ArrayString-CAP-from_byte_string-invariant_of-result,
+    string-impl-ArrayString-CAP-pop-invariant_of-self,
+    string-impl-ArrayString-CAP-pop-returns,
+    string-impl-ArrayString-CAP-remove-invariant_of-self,
+    string-impl-ArrayString-CAP-remove-returns,
+    string-impl-ArrayString-CAP-truncate-invariant_of-self,
+    string-impl-ArrayString-CAP-truncate-returns,
+    string-impl-ArrayString-CAP-try_push-invariant_of-self,
+    string-impl-ArrayString-CAP-try_push_str-invariant_of-self,
+    string-impl-ArrayString-CAP-zero_filled-invariant_of-result

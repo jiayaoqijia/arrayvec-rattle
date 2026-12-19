@@ -1,0 +1,212 @@
+-- Copyright 2026 The arrayvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only AND Apache-2.0
+
+-- The goals of `retain`.
+from RattleGenerated.Prelude use ThisTarget
+mod Staying {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.alloc.specs.Retaining {𝓁} use RetainsChanged
+from Rattle.arrayvec.crate.proofs.Buffer {𝓁} use holds
+from Rattle.arrayvec.crate.proofs.Moving {𝓁} use first_of
+from Rattle.arrayvec.crate.proofs.Runs use
+    Keeps, back_run, full_of, is_of, joined, kept_run, no_items, one_item, same_run
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
+from Rattle.core.specs.Unsafe.Slot use AreFullIn, contents
+use Rattle.arrayvec.crate.needs {𝓁} as needs
+from Rattle.arrayvec.specs.Dropping {𝓁} use OrDrops
+from RattleOwnership.References use MutValue
+from native.List use drop, get_elem?, length, lengths, set, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- This is from Rattle's proof of `Vec::retain_mut`, library/alloc/proofs/Vec/Gap.antt
+-- (Copyright 2026 Anthropic PBC, Apache-2.0).
+mod _ {State A : Type 0} (gives : State → MutValue A → Bool → State → Type 𝓁) (start : State)
+    (elements : List A) where
+  abbrev Leads : State → (done rest : List A) → Type 𝓁
+  Leads state done rest =
+      (later : List A) → RetainsChanged gives state rest later
+      → RetainsChanged gives start elements (done ++ later)
+
+  one_changed : {state next : State} {done rest : List A} (x : MutValue A) (is_kept : Bool)
+      (new_done left : List A)
+      → Leads state done rest
+      → gives state x is_kept next
+      → x.old ∷ left ≡ rest
+      → new_done ≡ cond is_kept (done ++ [ x.new ]) done
+      → Leads next new_done left
+  one_changed {state} {next} {done} x is_kept new_done left leads gave ahead is_new later retains =
+      let kept = cond is_kept (x.new ∷ later) later in
+      let same : done ++ kept ≡ new_done ++ later = grind only (is_new, append_assoc done [ x.new ] later) in
+      subst (RetainsChanged gives start elements) same
+        (leads kept
+          (subst (λ list. RetainsChanged gives state list kept) ahead
+            (x.new, is_kept, next, later, gave, retains, refl)))
+
+-- One step: `done` stays in front, and the first of `rest` is added to it or not.
+mod _ {A : Type 0} {slots new : List (Option A)} {kept index len : ℕ} {done rest : List A}
+    (front : Keeps slots 0 kept done) (back : Keeps slots index len rest)
+    (facts : kept ≤ index × index < len × (length new ≡ length slots)) where
+  front_same : ((i : ℕ) → i < kept → get_elem? new i ≡ get_elem? slots i) → Keeps new 0 kept done
+  front_same same = kept_run front (omega only (facts, back.1)) λ i inside. same i inside.1
+
+  front_more : ((i : ℕ) → i < kept → get_elem? new i ≡ get_elem? slots i)
+      → (x : A) → get_elem? new kept ≡ some (some x)
+      → Keeps new 0 (kept + 1) (done ++ [ x ])
+  front_more same x found = joined (front_same same) (one_item new kept x found)
+
+  back_left : ((i : ℕ) → index < i → get_elem? new i ≡ get_elem? slots i)
+      → Keeps new (index + 1) len (drop 1 rest)
+  back_left same =
+      kept_run (back_run back (index + 1) 1 (refl, omega only facts)) (omega only (facts, back.1))
+        λ i inside. same i (omega only inside)
+
+still_full : {A : Type 0} (slots : List (Option A)) (index : ℕ) {slot found : Option A} {x : A}
+    → slot ≡ some x
+    → get_elem? (set slots index slot) index ≡ some found
+    → found ≡ some x
+still_full slots index {slot = slot} is found =
+    let fits : index < length slots = grind only (lengths, at_bound (set slots index slot) index found) in
+    some-injective _ _ (sym found ∙ at_set_same slots index slot fits) ∙ is
+
+pub retaining-retain-loop-index-init : needs.retaining-retain-loop-index-init-goal
+retaining-retain-loop-index-init _ known =
+    ((omega, omega),
+      ([], contents (take known.args.len known.args.slots.old), no_items _ 0 omega, holds known.requires refl,
+        λ _ retains. retains))
+
+pub retaining-retain-take-value-requires : needs.retaining-retain-take-value-requires-goal
+retaining-retain-take-value-requires _ known empty =
+    none-ne-some _ (sym empty ∙ still_full known.loop-index.slots known.loop-index.index known.get_mut.ensures.writes_back known.element-slots-2.is)
+
+pub retaining-retain-clear-requires : needs.retaining-retain-clear-requires-goal
+retaining-retain-clear-requires _ known empty =
+    none-ne-some _ (sym empty ∙ still_full known.loop-index.slots known.loop-index.index known.get_mut.ensures.writes_back known.element-slots-2.is)
+
+pub retaining-retain-loop-index-preserved : needs.retaining-retain-loop-index-preserved-goal
+retaining-retain-loop-index-preserved g known =
+    let now = known.loop-index in
+    let (bounds, (done, rest, front, back, leads)) = now.invariant in
+    let lent = known.get_mut.result in
+    let changed = known.borrow-get_mut.new in
+    let left = drop 1 rest in
+    let some_left : now.index ≢ known.args.len = λ is. omega only (is, known.loop-index-test.is) in
+    let ahead = sym (first_of back some_left known.element-slots.is known.get_mut.ensures.value) in
+    let gives = OrDrops g.F-FnMut.post g.T-Drop.dropped in
+    let next = one_changed gives known.args.keep _ lent in
+    let facts : now.kept ≤ now.index × now.index < known.args.len × (length known.if-keep.slots ≡ length now.slots) =
+      (bounds.0, known.loop-index-test.is, grind only (lengths, known.if-keep.slots-keeps_length)) in
+    let first_set = set now.slots now.index changed in
+    elim known.if-keep.branch [
+      | inl way ↦
+          elim way.if-kept-index.branch [
+            | inl moved ↦
+                let emptied = set first_set now.index moved.borrow-take.new in
+                let is : known.if-keep.slots ≡ set emptied now.kept moved.borrow-put.new =
+                  way.slots-is ∙ moved.slots-is in
+                let others : (i : ℕ) → i ≢ now.index → i ≢ now.kept
+                    → get_elem? known.if-keep.slots i ≡ get_elem? now.slots i =
+                  λ i apart away.
+                    ap (λ it. get_elem? it i) is
+                    ∙ at_set_other emptied now.kept i moved.borrow-put.new away
+                    ∙ at_set_other first_set now.index i moved.borrow-take.new apart
+                    ∙ at_set_other now.slots now.index i changed apart in
+                let same_value : moved.take-value.result ≡ lent.new =
+                  some-injective _ _ (sym moved.take-value.ensures.value
+                    ∙ still_full known.loop-index.slots known.loop-index.index known.get_mut.ensures.writes_back moved.element-slots-2.is) in
+                let here : get_elem? known.if-keep.slots now.kept ≡ some (some lent.new) =
+                  ap (λ it. get_elem? it now.kept) is
+                  ∙ at_set_same emptied now.kept moved.borrow-put.new
+                      (at_bound emptied now.kept moved.element-slots-3.is)
+                  ∙ ap some (moved.put.ensures.value ∙ ap some same_value) in
+                ((omega only (facts, way.kept-is, way.kept.is, known.index.is),
+                    omega only (facts, known.index.is)),
+                  (done ++ [ lent.new ], left,
+                    same_run (front_more front back facts
+                        (λ i low. others i (λ it. omega only (it, low, facts)) (λ it. omega only (it, low))) lent.new here)
+                      (omega only (way.kept-is, way.kept.is)),
+                    subst (λ n. Keeps known.if-keep.slots n known.args.len left) (sym known.index.is)
+                      (back_left front back facts λ i high.
+                        others i (λ it. omega only (it, high)) (λ it. omega only (it, high, facts))),
+                    next _ _ left leads (known.keep.ensures.value, λ is. absurd (cc only (is, way.if-keep.is))) ahead
+                      (grind only way.if-keep.is)))
+            | inr stayed ↦
+                let is : known.if-keep.slots ≡ first_set = way.slots-is ∙ stayed.slots-is in
+                let others : (i : ℕ) → i ≢ now.index → get_elem? known.if-keep.slots i ≡ get_elem? now.slots i =
+                  λ i apart. ap (λ it. get_elem? it i) is ∙ at_set_other now.slots now.index i changed apart in
+                let here : get_elem? known.if-keep.slots now.kept ≡ some (some lent.new) =
+                  ap (get_elem? known.if-keep.slots) stayed.if-kept-index.is
+                  ∙ ap (λ it. get_elem? it now.index) is
+                  ∙ at_set_same now.slots now.index changed (at_bound now.slots now.index known.element-slots.is)
+                  ∙ ap some known.get_mut.ensures.writes_back in
+                ((omega only (facts, way.kept-is, way.kept.is, known.index.is),
+                    omega only (facts, known.index.is)),
+                  (done ++ [ lent.new ], left,
+                    same_run (front_more front back facts
+                        (λ i low. others i (λ it. omega only (it, low, facts))) lent.new here)
+                      (omega only (way.kept-is, way.kept.is)),
+                    subst (λ n. Keeps known.if-keep.slots n known.args.len left) (sym known.index.is)
+                      (back_left front back facts λ i high. others i (λ it. omega only (it, high))),
+                    next _ _ left leads (known.keep.ensures.value, λ is. absurd (cc only (is, way.if-keep.is))) ahead
+                      (grind only way.if-keep.is)))
+          ]
+      | inr gone ↦
+          let dropped = gone.clear.ensures.drops lent.new
+            (still_full now.slots now.index known.get_mut.ensures.writes_back gone.element-slots-2.is) in
+          let others : (i : ℕ) → i ≢ now.index → get_elem? known.if-keep.slots i ≡ get_elem? now.slots i =
+            λ i apart.
+              ap (λ it. get_elem? it i) gone.slots-is
+              ∙ at_set_other first_set now.index i gone.borrow-clear.new apart
+              ∙ at_set_other now.slots now.index i changed apart in
+          ((omega only (facts, gone.kept-is, known.index.is), omega only (facts, known.index.is)),
+            (done, left,
+              same_run (front_same front back facts λ i low. others i (λ it. omega only (it, low, facts)))
+                (sym gone.kept-is),
+              subst (λ n. Keeps known.if-keep.slots n known.args.len left) (sym known.index.is)
+                (back_left front back facts λ i high. others i (λ it. omega only (it, high))),
+              next _ _ left leads (known.keep.ensures.value, λ _. dropped) ahead
+                (grind only gone.if-keep.is)))
+    ]
+
+pub retaining-retain-returns-clause-full : needs.retaining-retain-returns-clause-full-goal
+retaining-retain-returns-clause-full _ known =
+    let now = known.loop-index in
+    let (_, (_, _, front, _, _)) = now.invariant in
+    subst (λ slots. AreFullIn slots 0 now.kept) (sym known.end-slots) (full_of front)
+
+no_more : {A : Type 0} (items : List A) → length items ≡ 0 → items ≡ []
+no_more [] _ = refl
+no_more (_ ∷ _) is = absurd (omega only is)
+
+pub retaining-retain-returns-clause-retains : needs.retaining-retain-returns-clause-retains-goal
+retaining-retain-returns-clause-retains g known =
+    let now = known.loop-index in
+    let (bounds, (done, rest, front, back, leads)) = now.invariant in
+    let none_left : rest ≡ [] = no_more rest (omega only (back.2, bounds, known.loop-index-test.is)) in
+    let same : done ++ [] ≡ contents (take now.kept known.args.slots.new) =
+      append-nil done ∙ is_of front ∙ ap (λ slots. contents (take now.kept slots)) (sym known.end-slots) in
+    let gives = OrDrops g.F-FnMut.post g.T-Drop.dropped in
+    subst (RetainsChanged gives known.args.keep _) same
+      (leads [] (subst (λ list. RetainsChanged gives now.keep list []) (sym none_left) (record { lower = refl })))
+
+-- Without what it says of the dropped ones.
+plainly : {State A : Type 0} (gives : State → MutValue A → Bool → State → Type 𝓁) (dropped : A → Type 𝓁)
+    (state : State) (items kept : List A)
+    → RetainsChanged (OrDrops gives dropped) state items kept
+    → RetainsChanged gives state items kept
+plainly _ _ _ [] _ retains = retains
+plainly gives dropped _ (_ ∷ rest) _ (changed, is_kept, next, later, gave, retains, is) =
+    (changed, is_kept, next, later, gave.0, plainly gives dropped next rest later retains, is)
+
+pub impl-ArrayVec-T-CAP-2-retain-returns-clause-retains : needs.impl-ArrayVec-T-CAP-2-retain-returns-clause-retains-goal
+impl-ArrayVec-T-CAP-2-retain-returns-clause-retains g known =
+    let gives = OrDrops g.F-FnMut.post g.T-Drop.dropped in
+    plainly g.F-FnMut.post g.T-Drop.dropped known.args.keep known.args.self.old known.args.self.new
+      (subst (RetainsChanged gives known.args.keep known.args.self.old) (sym known.end-self)
+        (subst (λ items. RetainsChanged gives known.args.keep items (contents (take known.retain-len.result known.borrow-retain.new)))
+          (sym known.fields_of-self.is)
+          known.retain-len.ensures.retains))

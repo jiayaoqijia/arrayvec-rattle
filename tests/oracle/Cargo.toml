@@ -1,0 +1,14 @@
+# Writes random runs of calls on a `ArrayVec` and an `ArrayString`, with what the Rust crate gives.
+[package]
+name = "oracle"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+arrayvec = "=0.7.9"
+
+[profile.release]
+debug-assertions = true
+overflow-checks = true

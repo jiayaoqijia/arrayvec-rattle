@@ -1,0 +1,71 @@
+-- Copyright 2026 The arrayvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of the loop that adds what an iterator gives, and of writing bytes.
+from RattleGenerated.Prelude use ThisTarget
+mod Filling {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Iterator use then_drains, yields_one_more
+use Rattle.arrayvec.crate.needs {𝓁} as needs
+from RattleGenerated.Prelude use Ok, min
+from native.List use length, lengths, take, take_of_length-le
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub traits-impl-ArrayVec-T-CAP-push_all-loop-items-init : needs.traits-impl-ArrayVec-T-CAP-push_all-loop-items-init-goal
+traits-impl-ArrayVec-T-CAP-push_all-loop-items-init _ known =
+    ([], record { lower = refl }, sym (append-nil known.args.self.old))
+
+pub traits-impl-ArrayVec-T-CAP-push_all-loop-items-preserved : needs.traits-impl-ArrayVec-T-CAP-push_all-loop-items-preserved-goal
+traits-impl-ArrayVec-T-CAP-push_all-loop-items-preserved g known =
+    let it = known.loop-items in
+    let (added, so_far, is) = it.invariant in
+    let x = known.in-Some.field-0 in
+    let gives = g.I-Iterator.next_gives in
+    let step = subst (λ result. gives it.items result known.borrow-next.new) known.in-Some.is known.next.ensures.value in
+    (added ++ [ x ], yields_one_more gives known.args.items added so_far step,
+      known.push.ensures.adds ∙ ap (λ list. list ++ [ x ]) is ∙ append_assoc known.args.self.old added [ x ])
+
+pub traits-impl-ArrayVec-T-CAP-push_all-returns : needs.traits-impl-ArrayVec-T-CAP-push_all-returns-goal
+traits-impl-ArrayVec-T-CAP-push_all-returns g known =
+    let it = known.loop-items in
+    let (added, so_far, is) = it.invariant in
+    let gives = g.I-Iterator.next_gives in
+    let step = subst (λ result. gives it.items result known.borrow-next.new) known.in-None.is known.next.ensures.value in
+    (added, then_drains gives known.args.items added so_far step, known.end-self ∙ is)
+
+-- ---- Writing bytes
+
+up_to_the_end : (room : ℕ) (bytes : List ℕ) → take (min room (length bytes)) bytes ≡ take room bytes
+up_to_the_end room bytes =
+    let cases : (room ≤ length bytes) ⊎ (length bytes ≤ room) = omega in
+    elim cases [
+      | inl short ↦ ap (λ n. take n bytes) (grind only short)
+      | inr long ↦
+          take_of_length-le bytes (grind only long) ∙ sym (take_of_length-le bytes long)
+    ]
+
+pub traits-impl-io-Write-for-ArrayVec-u8-CAP-write-returns :
+    needs.traits-impl-io-Write-for-ArrayVec-u8-CAP-write-returns-goal
+traits-impl-io-Write-for-ArrayVec-u8-CAP-write-returns g known =
+    let old = known.args.self.old in
+    let bytes = known.args.bytes.now in
+    let left = known.remaining_capacity.result in
+    let room : left ≡ g.CAP - length old = omega only known.remaining_capacity.ensures.value in
+    let count : known.min-count.result ≡ min (g.CAP - length old) (length bytes) =
+      known.min-count.ensures.value ∙ ap (λ n. min n known.len.result) room
+      ∙ ap (min (g.CAP - length old)) known.len.ensures.value in
+    let part : known.split_at.result.0.now ≡ take (g.CAP - length old) bytes =
+      known.split_at.ensures.front ∙ ap (λ n. take n bytes) count ∙ up_to_the_end (g.CAP - length old) bytes in
+    elim known.match-try_extend_from_slice.branch [
+      | inl way ↦
+          let added = rw way.in-Ok.is at known.try_extend_from_slice.ensures.value in
+          (way.value-is ∙ ap Ok count, added.1 ∙ ap (λ it. old ++ it) part)
+      | inr way ↦
+          let full = rw way.in-Err.is at known.try_extend_from_slice.ensures.value in
+          let small : length known.split_at.result.0.now ≤ g.CAP - length old =
+            grind only (lengths, ap length part) in
+          absurd (omega only (full.0, small, known.remaining_capacity.ensures.value))
+    ]

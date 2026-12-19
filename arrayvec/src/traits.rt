@@ -1,0 +1,270 @@
+// Copyright 2026 The arrayvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The traits that the Rust crate's `ArrayVec` has too.
+
+use crate::into_iter;
+use crate::{ArrayVec, CapacityError, IntoIter};
+use std::cmp::Ordering;
+use std::fmt::{self, Debug, Formatter};
+use std::hash::{Hash, Hasher};
+use std::io;
+use std::ops::{DerefSlice, DerefSliceMut};
+use std::slice;
+use std::slot::{self, Slot};
+
+impl<T, const CAP: usize> DerefSlice for ArrayVec<T, CAP> {
+    type Elem = T;
+
+    ghost has_elements = { λ own elements. elements ≡ own };
+
+    #[inline]
+    fn deref(&self) -> &[T] {
+        self.as_slice()
+    }
+}
+
+impl<T, const CAP: usize> DerefSliceMut for ArrayVec<T, CAP> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut [T] {
+        self.as_mut_slice()
+    }
+}
+
+impl<T, const CAP: usize> AsSlice<T> for ArrayVec<T, CAP> {
+    ghost as_ref_gives = { λ it items. items ≡ it };
+
+    #[inline]
+    fn as_ref(&self) -> &[T] {
+        self.as_slice()
+    }
+}
+
+impl<T, const CAP: usize> Default for ArrayVec<T, CAP> {
+    ghost is_default = { λ it. it ≡ [] };
+
+    #[inline]
+    fn default() -> ArrayVec<T, CAP> {
+        ArrayVec::new()
+    }
+}
+
+/// Clones of elements that fit, in the first slots.
+fn clones_in_slots<T: Clone, const CAP: usize>(items: &[T]) -> [Slot<T>; CAP]
+    requires { length items.now ≤ CAP }
+    ensures full { length items.now ≤ length result × specs.slot.AreFullIn result 0 (length items.now) }
+    ensures clones {
+        specs.clone.AreClones T-Clone.is_clone items.now (specs.slot.contents (take (length items.now) result))
+    }
+{
+    let mut slots = slot::empty_array::<T, CAP>();
+    let all: &mut [Slot<T>] = &mut slots;
+    core::slot::clone_from(all.split_at_mut(items.len()).0, items);
+    slots
+}
+
+impl<T: Clone, const CAP: usize> Clone for ArrayVec<T, CAP> {
+    ghost is_clone = { specs.clone.AreClones T-Clone.is_clone };
+    ghost exact = { specs.clone.if_each T-Clone.is_clone T-Clone.exact };
+
+    fn clone(&self) -> ArrayVec<T, CAP> {
+        let len = self.len();
+        ArrayVec { slots: clones_in_slots(self.as_slice()), len }
+    }
+}
+
+/// The copy has the elements that are left.
+impl<T: Clone, const CAP: usize> Clone for IntoIter<T, CAP> {
+    ghost is_clone = { specs.clone.AreClones T-Clone.is_clone };
+    ghost exact = { specs.clone.if_each T-Clone.is_clone T-Clone.exact };
+
+    fn clone(&self) -> IntoIter<T, CAP> {
+        let len = self.left();
+        into_iter::over(clones_in_slots(self.as_slice()), len)
+    }
+}
+
+/// It fails if there are more than `CAP`.
+impl<'a, T: Clone, const CAP: usize> TryFrom<&'a [T]> for ArrayVec<T, CAP> {
+    type Error = CapacityError;
+
+    ghost try_from_gives = {
+        λ items made. elim made [
+            | Ok clones ↦ length items.now ≤ CAP × specs.clone.AreClones T-Clone.is_clone items.now clones
+            | Err _ ↦ CAP < length items.now
+        ]
+    };
+
+    fn try_from(items: &'a [T]) -> Result<ArrayVec<T, CAP>, CapacityError> {
+        if items.len() > CAP {
+            return Err(CapacityError::new(()));
+        }
+        Ok(ArrayVec { slots: clones_in_slots(items), len: items.len() })
+    }
+}
+
+impl<T, const CAP: usize> From<[T; CAP]> for ArrayVec<T, CAP> {
+    ghost from_gives = { λ items made. made ≡ items };
+
+    #[inline]
+    fn from(items: [T; CAP]) -> ArrayVec<T, CAP> {
+        ArrayVec::from_array(items)
+    }
+}
+
+impl<T: PartialEq, const CAP: usize> PartialEq for ArrayVec<T, CAP> {
+    ghost eq = { λ x y. specs.cmp.list_eq T-PartialEq.eq x y };
+
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl<T: Eq, const CAP: usize> Eq for ArrayVec<T, CAP> {}
+
+impl<T: PartialOrd, const CAP: usize> PartialOrd for ArrayVec<T, CAP> {
+    ghost partial_cmp = { λ x y. specs.cmp.list_partial_cmp T-PartialOrd.partial_cmp x y };
+
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        self.as_slice().partial_cmp(&other.as_slice())
+    }
+}
+
+impl<T: Ord, const CAP: usize> Ord for ArrayVec<T, CAP> {
+    ghost cmp = { λ x y. specs.cmp.list_cmp T-Ord.cmp x y };
+
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.as_slice().cmp(&other.as_slice())
+    }
+}
+
+impl<T: Hash, const CAP: usize> Hash for ArrayVec<T, CAP> {
+    ghost hash = { specs.hash.slice T-Hash.is_byte T-Hash.hash };
+
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_slice().hash(state);
+    }
+}
+
+impl<T: Debug, const CAP: usize> Debug for ArrayVec<T, CAP> {
+    #[partial]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        self.as_slice().fmt(f)
+    }
+}
+
+impl<'a, T, const CAP: usize> IntoIterator for &'a ArrayVec<T, CAP> {
+    type Item = &'a T;
+    type IntoIter = slice::Iter<'a, T>;
+
+    ghost into_iter_gives = { λ it made. made ≡ it.now };
+    ghost sized = { specs.remaining.as_shared };
+
+    #[inline]
+    fn into_iter(self) -> slice::Iter<'a, T> {
+        self.as_slice().iter()
+    }
+}
+
+impl<'a, T, const CAP: usize> IntoIterator for &'a mut ArrayVec<T, CAP> {
+    type Item = &'a mut T;
+    type IntoIter = slice::IterMut<'a, T>;
+
+    ghost into_iter_gives = { specs.iter.LendsAll };
+
+    #[inline]
+    fn into_iter(self) -> slice::IterMut<'a, T> {
+        self.as_mut_slice().iter_mut()
+    }
+}
+
+/// It panics if there is no room for an element.
+impl<T: Drop, const CAP: usize> Extend<T> for ArrayVec<T, CAP> {
+    ghost extend_gives = {
+        λ before after. (added : List T) × (after ≡ before ++ added) × length after ≤ CAP
+    };
+    ghost extend_one_gives = { λ before item after. after ≡ before ++ [ item ] };
+
+    #[inline]
+    #[partial]
+    fn extend<I>(&mut self, items: I)
+    where
+        I: IntoIterator<Item = T> + Drop,
+        I::IntoIter: Drop,
+    {
+        self.push_all(items.into_iter());
+        // This shows that they fit.
+        self.len();
+    }
+
+    #[inline]
+    #[partial]
+    fn extend_one(collection: &mut ArrayVec<T, CAP>, item: T) {
+        collection.push(item);
+    }
+}
+
+/// It panics if there are more than `CAP`.
+impl<T: Drop, const CAP: usize> FromIterator<T> for ArrayVec<T, CAP> {
+    ghost start_gives = { λ it. it ≡ Some [] };
+    ghost collect_one_gives = { specs.iter.Pushes };
+
+    #[inline]
+    #[partial]
+    fn from_iter<I>(items: I) -> ArrayVec<T, CAP>
+    where
+        I: IntoIterator<Item = T> + Drop,
+        I::IntoIter: Drop,
+    {
+        let mut made = ArrayVec::new();
+        made.push_all(items.into_iter());
+        made
+    }
+
+    fn start_collecting() -> Option<ArrayVec<T, CAP>> {
+        Some(ArrayVec::new())
+    }
+
+    #[inline]
+    #[partial]
+    fn collect_one(collected: &mut ArrayVec<T, CAP>, item: T, _more: usize) -> bool {
+        collected.push(item);
+        true
+    }
+}
+
+impl<T: Drop, const CAP: usize> ArrayVec<T, CAP> {
+    #[inline]
+    #[partial]
+    fn push_all<I: Iterator<Item = T> + Drop>(&mut self, mut items: I)
+        ensures {
+            (added : List T) × specs.iter.Drains I-Iterator.next_gives items added × (self.new ≡ self.old ++ added)
+        }
+    {
+        while let Some(item) = items.next() {
+            self.push(item);
+        }
+    }
+}
+
+/// It writes what fits, and drops the rest. It never fails.
+impl<const CAP: usize> io::Write for ArrayVec<u8, CAP> {
+    ghost write_gives = {
+        λ before bytes result after.
+          (result ≡ Ok (min (CAP - length before) (length bytes)))
+          × (after ≡ before ++ take (CAP - length before) bytes)
+    };
+    ghost flush_gives = { λ before result after. (result ≡ Ok tt) × (after ≡ before) };
+
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let count = self.remaining_capacity().min(bytes.len());
+        match self.try_extend_from_slice(bytes.split_at(count).0) {
+            Ok(()) => Ok(count),
+            Err(_) => Ok(0),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}

@@ -1,0 +1,16 @@
+-- Copyright 2026 The arrayvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What becomes of the elements that `retain` doesn't keep.
+mod Dropping {𝓁} where
+
+from RattleOwnership.References use MutValue
+from std.Bool use Bool, false
+from std.Path use ◌≡◌
+
+-- A call of a closure that says whether an item stays. If it doesn't, it is dropped as the call left it.
+abbrev pub OrDrops : {State A : Type 0}
+    → (gives : State → MutValue A → Bool → State → Type 𝓁)
+    → (dropped : A → Type 𝓁)
+    → State → MutValue A → Bool → State → Type 𝓁
+OrDrops gives dropped state item is_kept next = gives state item is_kept next × (is_kept ≡ false → dropped item.new)

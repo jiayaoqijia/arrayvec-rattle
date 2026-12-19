@@ -1,0 +1,262 @@
+-- Copyright 2026 The arrayvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only AND Apache-2.0
+
+-- The goals of `ArrayString`: its bytes stay UTF-8, and `pop` and `remove` take whole characters.
+from RattleGenerated.Prelude use ThisTarget
+mod Texts {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+use Rattle.arrayvec.crate.needs {𝓁} as needs
+from Rattle.core.specs.Lemmas.Text.Str use test_append, test_ascii, test_cut, test_in, test_out
+from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsLast, IsUtf8, Takes, encode
+from native.List use 
+    drop, drop_left, length, lengths, replicate, take, take-append-drop, take_left, take_of_length-le
+from std.Bool use true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+zeros : (count : ℕ) → is_utf8 (replicate count 0) ≡ true
+unfolding replicate
+zeros zero = refl
+zeros (suc count) = test_ascii 0 (replicate count 0) omega ∙ zeros count
+
+-- This is from Rattle's proof of `String::pop`, library/std/proofs/Text.antt
+-- (Copyright 2026 Anthropic PBC, Apache-2.0).
+took_front : (text : List ℕ) (found : Option ℕ) (rest : List ℕ)
+    → Takes IsLast text found rest
+    → take (length rest) text ≡ rest
+took_front _ (some c) rest took = cc only (took.1, take_left rest (encode c))
+took_front _ none rest took = cc only (took.0, take_of_length-le rest {i = length rest} omega)
+
+-- `rest` moves down over the `code`, and what is past it is cut off.
+closed_up : (front code rest junk : List ℕ)
+    → take (length front + length rest) (
+        front ++ (
+          take (length rest) (drop (length (front ++ (code ++ rest)) - length rest) (front ++ (code ++ rest))) ++ junk))
+      ≡ front ++ rest
+closed_up front code rest junk =
+    let text = front ++ (code ++ rest) in
+    let before = front ++ code in
+    let place : length text - length rest ≡ length before = grind only lengths in
+    let behind : drop (length text - length rest) text ≡ rest =
+      ap (λ n. drop n text) place ∙ ap (drop (length before)) (sym (append_assoc front code rest)) ∙ drop_left before rest in
+    let all : take (length rest) (drop (length text - length rest) text) ≡ rest =
+      ap (take (length rest)) behind ∙ take_of_length-le rest {i = length rest} omega in
+    ap (λ it. take (length front + length rest) (front ++ (it ++ junk))) all
+    ∙ ap (take (length front + length rest)) (sym (append_assoc front rest junk))
+    ∙ ap (λ n. take n ((front ++ rest) ++ junk)) (let size : length front + length rest ≡ length (front ++ rest) = grind only lengths in size)
+    ∙ take_left (front ++ rest) junk
+
+without_code : (text front code rest junk : List ℕ) {new : List ℕ} {index left source : ℕ}
+    → text ≡ front ++ (code ++ rest)
+    → index ≡ length front
+    → left ≡ length rest
+    → source ≡ length text - left
+    → new ≡ take (index + left) (front ++ (take left (drop source text) ++ junk))
+    → new ≡ front ++ rest
+without_code text front code rest junk whole at size from is =
+    cc only (closed_up front code rest junk, whole, at, size, from, is)
+
+pub string-impl-ArrayString-CAP-from_byte_string-invariant_of-result :
+    needs.string-impl-ArrayString-CAP-from_byte_string-invariant_of-result-goal
+string-impl-ArrayString-CAP-from_byte_string-invariant_of-result _ known =
+    let good = rw known.in-Ok.is at known.from_utf8.ensures.value in
+    record { is_utf8 = ap is_utf8 known.from_array.ensures.value ∙ test_in good.0; }
+
+pub string-impl-ArrayString-CAP-zero_filled-invariant_of-result :
+    needs.string-impl-ArrayString-CAP-zero_filled-invariant_of-result-goal
+string-impl-ArrayString-CAP-zero_filled-invariant_of-result g known =
+    record { is_utf8 = ap is_utf8 known.from_array.ensures.value ∙ zeros g.CAP; }
+
+pub string-impl-ArrayString-CAP-as_bytes-returns-clause-is_utf8 :
+    needs.string-impl-ArrayString-CAP-as_bytes-returns-clause-is_utf8-goal
+string-impl-ArrayString-CAP-as_bytes-returns-clause-is_utf8 _ known =
+    test_out known.args.self.now (ap is_utf8 known.fields_of-self.is ∙ known.invariant_of-self.is_utf8)
+
+pub string-impl-ArrayString-CAP-as_str-from_utf8_unchecked-requires :
+    needs.string-impl-ArrayString-CAP-as_str-from_utf8_unchecked-requires-goal
+string-impl-ArrayString-CAP-as_str-from_utf8_unchecked-requires _ known =
+    test_out known.as_slice.result.now (ap is_utf8 known.as_slice.ensures.value ∙ known.invariant_of-self.is_utf8)
+
+pub string-impl-ArrayString-CAP-try_push_str-invariant_of-self :
+    needs.string-impl-ArrayString-CAP-try_push_str-invariant_of-self-goal
+string-impl-ArrayString-CAP-try_push_str-invariant_of-self _ known =
+    let old = known.fields_of-self.bytes in
+    let fine = known.invariant_of-self.is_utf8 in
+    elim known.match-try_extend_from_slice.branch [
+      | inl way ↦
+          let added = rw way.in-Ok.is at known.try_extend_from_slice.ensures.value in
+          record {
+            is_utf8 =
+              ap is_utf8 added.1
+              ∙ test_append old known.as_bytes.result.now fine
+                (ap is_utf8 known.as_bytes.ensures.same ∙ test_in known.as_bytes.ensures.is_utf8);
+          }
+      | inr way ↦
+          let same = rw way.in-Err.is at known.try_extend_from_slice.ensures.value in
+          record { is_utf8 = ap is_utf8 same.1 ∙ fine; }
+    ]
+
+pub string-impl-ArrayString-CAP-truncate-invariant_of-self :
+    needs.string-impl-ArrayString-CAP-truncate-invariant_of-self-goal
+string-impl-ArrayString-CAP-truncate-invariant_of-self _ known =
+    let old = known.fields_of-self in
+    elim known.if-len-len.branch [
+      | inl way ↦
+          let text = way.as_str.result.now in
+          let is : text ≡ old.bytes = way.as_str.ensures.value ∙ old.is in
+          record {
+            is_utf8 =
+              ap is_utf8 (way.self-bytes-is ∙ way.truncate.ensures.keeps ∙ ap (take known.args.len) (sym is))
+              ∙ (test_cut known.args.len text (ap is_utf8 is ∙ known.invariant_of-self.is_utf8)
+                way.split_at.ensures.fits).0;
+          }
+      | inr way ↦ record { is_utf8 = ap is_utf8 way.self-bytes-is ∙ known.invariant_of-self.is_utf8; }
+    ]
+
+pub string-impl-ArrayString-CAP-truncate-returns : needs.string-impl-ArrayString-CAP-truncate-returns-goal
+string-impl-ArrayString-CAP-truncate-returns _ known =
+    let old = known.fields_of-self in
+    elim known.if-len-len.branch [
+      | inl way ↦
+          known.end-self ∙ way.self-bytes-is ∙ way.truncate.ensures.keeps ∙ ap (take known.args.len) (sym old.is)
+      | inr way ↦
+          known.end-self ∙ way.self-bytes-is ∙ sym old.is
+          ∙ sym (take_of_length-le known.args.self.old (omega only (way.if-len-len.is, known.len.ensures.is)))
+    ]
+
+pub string-impl-ArrayString-CAP-pop-invariant_of-self :
+    needs.string-impl-ArrayString-CAP-pop-invariant_of-self-goal
+string-impl-ArrayString-CAP-pop-invariant_of-self _ known =
+    let text = known.args.self.old in
+    let found = known.next_back-last.result in
+    let rest = known.borrow-next_back.new in
+    let took : Takes IsLast text found rest =
+      subst (λ it. Takes IsLast it found rest) (known.chars-chars.ensures.same ∙ known.as_str.ensures.value)
+        known.next_back-last.ensures.value.lower in
+    let size : known.len-len.result ≡ length rest =
+      known.len-len.ensures.value ∙ ap length (known.as_bytes.ensures.same ∙ known.as_str-2.ensures.value) in
+    let is : known.borrow-truncate.new ≡ rest =
+      known.truncate.ensures.keeps
+      ∙ ap (λ n. take n known.fields_of-self.bytes) size
+      ∙ ap (take (length rest)) (sym known.fields_of-self.is)
+      ∙ took_front text found rest took in
+    record {
+      is_utf8 =
+        ap is_utf8 (is ∙ sym known.as_str-2.ensures.value) ∙ test_in known.as_bytes.ensures.is_utf8;
+    }
+
+pub string-impl-ArrayString-CAP-pop-returns :
+    needs.string-impl-ArrayString-CAP-pop-returns-goal
+string-impl-ArrayString-CAP-pop-returns _ known =
+    let text = known.args.self.old in
+    let found = known.next_back-last.result in
+    let rest = known.borrow-next_back.new in
+    let took : Takes IsLast text found rest =
+      subst (λ it. Takes IsLast it found rest) (known.chars-chars.ensures.same ∙ known.as_str.ensures.value)
+        known.next_back-last.ensures.value.lower in
+    let size : known.len-len.result ≡ length rest =
+      known.len-len.ensures.value ∙ ap length (known.as_bytes.ensures.same ∙ known.as_str-2.ensures.value) in
+    let is : known.borrow-truncate.new ≡ rest =
+      known.truncate.ensures.keeps
+      ∙ ap (λ n. take n known.fields_of-self.bytes) size
+      ∙ ap (take (length rest)) (sym known.fields_of-self.is)
+      ∙ took_front text found rest took in
+    subst (Takes IsLast text found) (sym (known.end-self ∙ is)) took
+
+pub string-impl-ArrayString-CAP-remove-invariant_of-self :
+    needs.string-impl-ArrayString-CAP-remove-invariant_of-self-goal
+string-impl-ArrayString-CAP-remove-invariant_of-self _ known =
+    let text = known.args.self.old in
+    let whole = known.as_str.result.now in
+    let index = known.args.index in
+    let rest = known.borrow-next.new in
+    let c = known.in-Some.field-0 in
+    let same_text : whole ≡ text = known.as_str.ensures.value in
+    let first : IsFirst known.chars-chars.result c rest =
+      (rw known.in-Some.is at known.next-first.ensures.value).lower in
+    let behind : drop index text ≡ encode c ++ rest =
+      ap (drop index) (sym same_text) ∙ sym known.split_at.ensures.rest ∙ sym known.chars-chars.ensures.same ∙ first.1 in
+    let front = take index text in
+    let boundary = known.split_at.ensures.fits in
+    let items = known.as_mut_slice.result.old in
+    let same_items : items ≡ text = known.as_mut_slice.ensures.before ∙ sym known.fields_of-self.is in
+    let left = known.len-left.result in
+    let size : left ≡ length rest =
+      known.len-left.ensures.value ∙ ap length (known.as_bytes.ensures.same ∙ known.as_str-2.ensures.value) in
+    let source = known.len-len.result - left in
+    let moved : known.borrow-as_mut_slice.new
+        ≡ take index text ++ (take left (drop source text) ++ drop (index + left) text) =
+      known.as_mut_slice.ensures.after ∙ known.end-value ∙ known.copy_run.ensures.value
+      ∙ ap (λ it. take index it ++ (take left (drop source it) ++ drop (index + left) it)) same_items in
+    let is : known.borrow-truncate.new ≡ front ++ rest =
+      without_code text front (encode c) rest (drop (index + left) text)
+        (sym (take-append-drop index text) ∙ ap (λ it. front ++ it) behind)
+        (grind only (lengths, boundary.0, ap length same_text))
+        size
+        (ap (λ n. n - left) (known.len-len.ensures.is ∙ ap length (sym known.fields_of-self.is)))
+        (known.truncate.ensures.keeps ∙ ap (take (index + left)) moved) in
+    let fine : is_utf8 text ≡ true = known.as_str.ensures.is_utf8 in
+    record {
+      is_utf8 =
+        ap is_utf8 is
+        ∙ test_append front rest
+          (test_cut index text fine (subst (λ it. IsBoundary it index) same_text boundary)).0
+          (ap is_utf8 (sym known.as_str-2.ensures.value) ∙ test_in known.as_bytes.ensures.is_utf8);
+    }
+
+pub string-impl-ArrayString-CAP-remove-returns :
+    needs.string-impl-ArrayString-CAP-remove-returns-goal
+string-impl-ArrayString-CAP-remove-returns _ known =
+    let text = known.args.self.old in
+    let whole = known.as_str.result.now in
+    let index = known.args.index in
+    let rest = known.borrow-next.new in
+    let c = known.in-Some.field-0 in
+    let same_text : whole ≡ text = known.as_str.ensures.value in
+    let first : IsFirst known.chars-chars.result c rest =
+      (rw known.in-Some.is at known.next-first.ensures.value).lower in
+    let behind : drop index text ≡ encode c ++ rest =
+      ap (drop index) (sym same_text) ∙ sym known.split_at.ensures.rest ∙ sym known.chars-chars.ensures.same ∙ first.1 in
+    let front = take index text in
+    let boundary = known.split_at.ensures.fits in
+    let items = known.as_mut_slice.result.old in
+    let same_items : items ≡ text = known.as_mut_slice.ensures.before ∙ sym known.fields_of-self.is in
+    let left = known.len-left.result in
+    let size : left ≡ length rest =
+      known.len-left.ensures.value ∙ ap length (known.as_bytes.ensures.same ∙ known.as_str-2.ensures.value) in
+    let source = known.len-len.result - left in
+    let moved : known.borrow-as_mut_slice.new
+        ≡ take index text ++ (take left (drop source text) ++ drop (index + left) text) =
+      known.as_mut_slice.ensures.after ∙ known.end-value ∙ known.copy_run.ensures.value
+      ∙ ap (λ it. take index it ++ (take left (drop source it) ++ drop (index + left) it)) same_items in
+    let is : known.borrow-truncate.new ≡ front ++ rest =
+      without_code text front (encode c) rest (drop (index + left) text)
+        (sym (take-append-drop index text) ∙ ap (λ it. front ++ it) behind)
+        (grind only (lengths, boundary.0, ap length same_text))
+        size
+        (ap (λ n. n - left) (known.len-len.ensures.is ∙ ap length (sym known.fields_of-self.is)))
+        (known.truncate.ensures.keeps ∙ ap (take (index + left)) moved) in
+    (rest, (first.0, behind), known.end-self ∙ is)
+
+-- An ASCII character is a byte.
+pub string-impl-ArrayString-CAP-try_push-invariant_of-self :
+    needs.string-impl-ArrayString-CAP-try_push-invariant_of-self-goal
+string-impl-ArrayString-CAP-try_push-invariant_of-self _ known =
+    let old = known.fields_of-self.bytes in
+    let fine = known.invariant_of-self.is_utf8 in
+    let c = known.args.character in
+    elim known.match-try_push.branch [
+      | inl way ↦
+          let added = rw way.in-Ok.is at known.try_push.ensures.value in
+          record {
+            is_utf8 =
+              ap is_utf8 added.1 ∙ test_append old [ c ] fine (test_ascii c [] known.if-character-lt128.is);
+          }
+      | inr way ↦
+          let same = rw way.in-Err.is at known.try_push.ensures.value in
+          record { is_utf8 = ap is_utf8 same.2 ∙ fine; }
+    ]

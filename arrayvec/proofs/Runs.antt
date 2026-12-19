@@ -1,0 +1,329 @@
+-- Copyright 2026 The arrayvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only AND Apache-2.0
+
+-- Slots of which a run is full, and the list of what the run holds.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.alloc.specs.Vec use swap_remove
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set_other, at_set_same, at_take, same_elements, same_or_not
+from Rattle.core.specs.Lemmas.Unsafe.Holes use contents_filled
+from Rattle.core.specs.Sequences.Slice use HasAt, between
+from Rattle.core.specs.Unsafe.Slot use AreFull, AreFullIn, Gains, IsOutside, contents, filled
+from native.List use
+    drop, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length, length-map, lengths, set,
+    take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub inside_or_not : (i n : ℕ) → (i < n) ⊎ (n ≤ i)
+inside_or_not _ zero = inr omega
+inside_or_not zero (suc _) = inl omega
+inside_or_not (suc i) (suc n) = elim (inside_or_not i n) [ inl below ↦ inl omega | inr above ↦ inr omega ]
+
+mod _ {A : Type 0} where
+  -- ---- An element at a time. The first four are from Rattle's library/std/proofs/Collections/Deque/Lists.antt
+  -- (Copyright 2026 Anthropic PBC, Apache-2.0).
+
+  pub at_dropped : (list : List A) (n i : ℕ) → get_elem? (drop n list) i ≡ get_elem? list (n + i)
+  at_dropped list zero i = ap (get_elem? list) omega
+  at_dropped [] (suc _) _ = refl
+  at_dropped (x ∷ rest) (suc n) i =
+      let later : suc (n + i) ≡ suc n + i = omega in
+      at_dropped rest n i ∙ ap (get_elem? (x ∷ rest)) later
+
+  pub at_filled : (values : List A) (i : ℕ)
+      → i < length values → get_elem? (filled values) i ≡ some (get_elem? values i)
+  at_filled [] _ below = absurd (omega only below)
+  at_filled (_ ∷ _) zero _ = refl
+  at_filled (_ ∷ rest) (suc i) below = at_filled rest i (omega only below)
+
+  pub is_there : (list : List A) (i : ℕ) → get_elem? list i ≡ none → length list ≤ i
+  is_there [] _ _ = omega
+  is_there (_ ∷ _) zero missing = absurd (grind only missing)
+  is_there (_ ∷ rest) (suc i) missing = omega only (is_there rest i missing)
+
+  pub filled_contents : (slots : List (Option A)) → AreFull slots → filled (contents slots) ≡ slots
+  filled_contents [] _ = refl
+  filled_contents (none ∷ _) full = absurd (full 0 refl)
+  filled_contents (some x ∷ rest) full = ap (λ it. some x ∷ it) (filled_contents rest λ i. full (suc i))
+
+mod _ {A : Type 0} where
+  -- ---- The slots from `start` up to `end` hold these items
+
+  abbrev pub Keeps : List (Option A) → (start end : ℕ) → List A → Type 0
+  Keeps slots start end items =
+      (start ≤ end) × (end ≤ length slots) × (start + length items ≡ end)
+      × ((i : ℕ) → i < length items → get_elem? slots (start + i) ≡ some (get_elem? items i))
+
+  -- What a type's invariant and its model say together.
+  pub keeps_of : {slots : List (Option A)} {start end : ℕ} {items : List A}
+      → start ≤ end × end ≤ length slots
+      → AreFullIn slots start end
+      → items ≡ contents (between slots start end)
+      → Keeps slots start end items
+  keeps_of {slots = slots} {start = start} {end = end} {items = items} (ordered, fits) full is =
+      let run = between slots start end in
+      let in_run : (i : ℕ) → i < end - start → get_elem? run i ≡ get_elem? slots (start + i) =
+        λ i inside.
+          at_dropped (take end slots) start i ∙ at_take slots end (start + i) (omega only inside) in
+      let size : length run ≡ end - start = grind only (lengths, ordered, fits) in
+      let whole : AreFull run = λ i empty.
+        let inside : i < end - start = omega only (at_bound run i empty, size) in
+        full (start + i) omega (omega only (ordered, inside)) (sym (in_run i inside) ∙ empty) in
+      let same : filled items ≡ run = ap filled is ∙ filled_contents run whole in
+      let count : length items ≡ end - start = sym (length-map items some) ∙ ap length same ∙ size in
+      (ordered, fits, omega only (count, ordered), λ i inside.
+        sym (in_run i (omega only (inside, count)))
+        ∙ ap (λ it. get_elem? it i) (sym same)
+        ∙ at_filled items i inside)
+
+  mod _ {slots : List (Option A)} {start end : ℕ} {items : List A} (keeps : Keeps slots start end items) where
+    pub run_of : between slots start end ≡ filled items
+    run_of = same_elements _ _ λ i. elim (inside_or_not i (length items)) [
+      | inl inside ↦
+          at_dropped (take end slots) start i
+          ∙ at_take slots end (start + i) (omega only (keeps.2, inside))
+          ∙ keeps.3 i inside
+          ∙ sym (at_filled items i inside)
+      | inr past ↦
+          get_elem?-eq-none (between slots start end) (grind only (lengths, keeps.1, keeps.2, past))
+          ∙ sym (get_elem?-eq-none (filled items) (omega only (length-map items some, past)))
+    ]
+
+    pub full_of : AreFullIn slots start end
+    full_of i from below empty =
+        let place : start + (i - start) ≡ i = omega only from in
+        let inside : i - start < length items = omega only (from, below, keeps.2) in
+        let missing = some-injective _ _ (
+          sym (keeps.3 (i - start) inside) ∙ ap (get_elem? slots) place ∙ empty) in
+        omega only (is_there items (i - start) missing, inside)
+
+    pub whole_of : AreFull (between slots start end)
+    whole_of i empty =
+        let inside : i < length items =
+          omega only (at_bound (filled items) i (ap (λ it. get_elem? it i) (sym run_of) ∙ empty),
+            length-map items some) in
+        let missing = some-injective _ _ (
+          sym (at_filled items i inside) ∙ ap (λ it. get_elem? it i) (sym run_of) ∙ empty) in
+        omega only (is_there items i missing, inside)
+
+    pub is_of : items ≡ contents (between slots start end)
+    is_of = sym (ap contents run_of ∙ contents_filled items)
+
+  -- The slots `from` the start, which `new` has from `to` on.
+  pub moved_run : {slots new : List (Option A)} {start end : ℕ} {items : List A}
+      → Keeps slots start end items
+      → (to until : ℕ) → to + (end - start) ≡ until × until ≤ length new
+      → ((i : ℕ) → i < end - start → get_elem? new (to + i) ≡ get_elem? slots (start + i))
+      → Keeps new to until items
+  moved_run keeps to until facts same =
+      (omega only facts, facts.1, omega only (facts, keeps.2), λ i inside.
+        same i (omega only (inside, keeps.2)) ∙ keeps.3 i inside)
+
+  pub joined : {slots : List (Option A)} {start middle end : ℕ} {front back : List A}
+      → Keeps slots start middle front
+      → Keeps slots middle end back
+      → Keeps slots start end (front ++ back)
+  joined {slots = slots} {start = start} {front = front} {back = back} one two =
+      (omega only (one.0, two.0), two.1, grind only (lengths, one.2, two.2), λ i inside.
+        elim (inside_or_not i (length front)) [
+          | inl early ↦ one.3 i early ∙ ap some (sym (at_front front back i early))
+          | inr late ↦
+              let k = i - length front in
+              ap (get_elem? slots) (omega only (one.2, late))
+              ∙ two.3 k (grind only (lengths, inside, late))
+              ∙ ap some (sym (at_back front back i k (omega only late)))
+        ])
+
+  pub front_run : {slots : List (Option A)} {start end : ℕ} {items : List A}
+      → Keeps slots start end items
+      → (middle count : ℕ) → start + count ≡ middle × middle ≤ end
+      → Keeps slots start middle (take count items)
+  front_run {items = items} keeps middle count facts =
+      (omega only facts, omega only (facts, keeps.1), grind only (lengths, keeps.2, facts), λ i inside.
+        let small : i < count = grind only (lengths, inside) in
+        keeps.3 i (omega only (small, facts, keeps.2))
+        ∙ ap some (sym (at_take items count i small)))
+
+  pub back_run : {slots : List (Option A)} {start end : ℕ} {items : List A}
+      → Keeps slots start end items
+      → (middle count : ℕ) → start + count ≡ middle × middle ≤ end
+      → Keeps slots middle end (drop count items)
+  back_run {slots = slots} {start = start} {items = items} keeps middle count facts =
+      (facts.1, keeps.1, grind only (lengths, keeps.2, facts), λ i inside.
+        let small : count + i < length items = grind only (lengths, inside) in
+        ap (get_elem? slots) (let same : middle + i ≡ start + (count + i) = omega only facts in same)
+        ∙ keeps.3 (count + i) small
+        ∙ ap some (sym (at_dropped items count i)))
+
+  pub one_item : (slots : List (Option A)) (at : ℕ) (x : A)
+      → get_elem? slots at ≡ some (some x)
+      → Keeps slots at (at + 1) [ x ]
+  one_item slots at x found =
+      (omega, omega only (at_bound slots at found), omega, λ i inside.
+        let here : i ≡ 0 = omega only inside in
+        ap (get_elem? slots) (omega only here) ∙ found ∙ ap some (ap (get_elem? [ x ]) (sym here)))
+
+  pub no_items : (slots : List (Option A)) (at : ℕ) → at ≤ length slots → Keeps slots at at []
+  no_items _ _ fits = (omega, fits, omega, λ _ inside. absurd (omega only inside))
+
+  -- Slots that are as they were.
+  pub kept_run : {slots new : List (Option A)} {start end : ℕ} {items : List A}
+      → Keeps slots start end items
+      → end ≤ length new
+      → ((i : ℕ) → start ≤ i × i < end → get_elem? new i ≡ get_elem? slots i)
+      → Keeps new start end items
+  kept_run {start = start} {end = end} keeps fits same =
+      moved_run keeps start end (omega only (keeps.0, fits), fits) λ i inside.
+        same (start + i) (omega, omega only (inside, keeps.0))
+
+  -- ---- What each operation leaves
+
+  pub item_at : {slots : List (Option A)} {end : ℕ} {items : List A}
+      → Keeps slots 0 end items
+      → (i : ℕ) → i < end
+      → {x : A} → get_elem? slots i ≡ some (some x) → HasAt items i x
+  item_at {slots = slots} keeps i below found =
+      some-injective _ _ (
+        sym (keeps.3 i (omega only (below, keeps.2))) ∙ ap (get_elem? slots) omega ∙ found)
+
+  pub pushed : {slots : List (Option A)} {end : ℕ} {items : List A} {slot : Option A}
+      → Keeps slots 0 end items
+      → (x : A) → slot ≡ some x
+      → end < length slots
+      → Keeps (set slots end slot) 0 (end + 1) (items ++ [ x ])
+  pushed {slots = slots} {end = end} {slot = slot} keeps x is fits =
+      joined
+        (kept_run keeps (grind only (lengths, keeps.1)) λ i inside.
+          at_set_other slots end i slot (omega only inside))
+        (one_item _ end x (at_set_same slots end slot fits ∙ ap some is))
+
+  pub inserted : {slots moved : List (Option A)} {end : ℕ} {items : List A} {slot : Option A}
+      → Keeps slots 0 end items
+      → (k : ℕ) → k ≤ end × end < length slots × (length moved ≡ length slots)
+      → Gains slots moved k (k + 1) (end - k)
+      → ((i : ℕ) → IsOutside i (k + 1) (end - k) → IsOutside i k (end - k)
+        → get_elem? moved i ≡ get_elem? slots i)
+      → (x : A) → slot ≡ some x
+      → Keeps (set moved k slot) 0 (end + 1) (take k items ++ (x ∷ drop k items))
+  inserted {slots = slots} {moved = moved} {end = end} {slot = slot} keeps k facts gains same x is =
+      let size : length (set moved k slot) ≡ length slots = grind only (lengths, facts) in
+      joined
+        (kept_run (front_run keeps k k (omega, facts.0)) (omega only (size, facts)) λ i inside.
+          at_set_other moved k i slot (omega only inside)
+          ∙ same i (λ above. absurd (omega only (inside, above))) (λ above. absurd (omega only (inside, above))))
+        (joined {front = [ x ]}
+          (one_item _ k x (at_set_same moved k slot (omega only facts) ∙ ap some is))
+          (moved_run (back_run keeps k k (omega, facts.0)) (k + 1) (end + 1)
+            (omega only facts, omega only (size, facts)) λ i inside.
+              at_set_other moved k (k + 1 + i) slot omega
+              ∙ gains (k + 1 + i) omega (omega only inside)
+              ∙ ap (get_elem? slots) omega))
+
+  pub removed : {slots moved : List (Option A)} {end : ℕ} {items : List A} {left : Option A}
+      → Keeps slots 0 end items
+      → (k : ℕ) → k < end × (length moved ≡ length slots)
+      → Gains (set slots k left) moved (k + 1) k (end - k - 1)
+      → ((i : ℕ) → IsOutside i k (end - k - 1) → IsOutside i (k + 1) (end - k - 1)
+        → get_elem? moved i ≡ get_elem? (set slots k left) i)
+      → Keeps moved 0 (end - 1) (take k items ++ drop (k + 1) items)
+  removed {slots = slots} {moved = moved} {end = end} {left = left} keeps k facts gains same =
+      let size : end - 1 ≤ length moved = omega only (facts, keeps.1) in
+      joined
+        (kept_run (front_run keeps k k (omega, omega only facts)) (omega only (size, facts)) λ i inside.
+          same i (λ above. absurd (omega only (inside, above))) (λ above. absurd (omega only (inside, above)))
+          ∙ at_set_other slots k i left (omega only inside))
+        (moved_run (back_run keeps (k + 1) (k + 1) (omega, omega only facts)) k (end - 1)
+          (omega only facts, size) λ i inside.
+            gains (k + i) omega (omega only (inside, facts))
+            ∙ ap (get_elem? (set slots k left)) (let next : k + i - k + (k + 1) ≡ k + 1 + i = omega in next)
+            ∙ at_set_other slots k (k + 1 + i) left omega)
+
+  pub swapped : {slots new : List (Option A)} {end : ℕ} {items : List A}
+      → Keeps slots 0 end items
+      → (k : ℕ) → k < end × (length new ≡ length slots)
+      → ((i : ℕ) → i < end - 1 → i ≢ k → get_elem? new i ≡ get_elem? slots i)
+      → (k < end - 1 → get_elem? new k ≡ get_elem? slots (end - 1))
+      → (x : A)
+      → Keeps new 0 (end - 1) (swap_remove items k x)
+  swapped {slots = slots} {new = new} {end = end} {items = items} keeps k facts same moves x =
+      let last = length items - 1 in
+      let is_last : end - 1 ≡ last = omega only keeps.2 in
+      let put = get_or items last x in
+      (omega, omega only (facts, keeps.1), grind only (lengths, keeps.2, facts), λ i inside.
+        let small : i < last = grind only (lengths, inside) in
+        let here : 0 + i ≡ i = omega in
+        ap (get_elem? new) here
+        ∙ elim (same_or_not i k) [
+          | inl is ↦
+              ap (get_elem? new) is
+              ∙ moves (omega only (is, small, is_last))
+              ∙ ap (get_elem? slots) (let at : end - 1 ≡ 0 + last = omega only is_last in at)
+              ∙ keeps.3 last (omega only small)
+              ∙ ap some (get_elem?-eq-get_or items x (omega only small)
+                ∙ sym (at_set_same items k put (omega only (facts, keeps.2)))
+                ∙ ap (get_elem? (set items k put)) (sym is))
+          | inr other ↦
+              same i (omega only (small, is_last)) other
+              ∙ ap (get_elem? slots) (sym here)
+              ∙ keeps.3 i (omega only small)
+              ∙ ap some (sym (at_set_other items k i put other))
+        ]
+        ∙ ap some (sym (at_take (set items k put) last i small)))
+
+  -- A list of slots in three parts, with the run in the middle.
+  pub placed : {slots : List (Option A)} (before after : List (Option A)) (items : List A)
+      → slots ≡ before ++ (filled items ++ after)
+      → (start end : ℕ) → (start ≡ length before) × (end ≡ start + length items)
+      → Keeps slots start end items
+  placed {slots = slots} before after items is start end facts =
+      let size : length slots ≡ length before + (length items + length after) =
+        ap length is ∙ grind only (lengths, length-map items some) in
+      (omega only facts, omega only (facts, size), omega only facts, λ i inside.
+        ap (λ it. get_elem? it (start + i)) is
+        ∙ at_back before (filled items ++ after) (start + i) i (omega only facts)
+        ∙ at_front (filled items) after i (omega only (inside, length-map items some))
+        ∙ at_filled items i inside)
+
+  pub same_run : {slots : List (Option A)} {start end until : ℕ} {items : List A}
+      → Keeps slots start end items → end ≡ until → Keeps slots start until items
+  same_run keeps same = (omega only (same, keeps.0), omega only (same, keeps.1), omega only (same, keeps.2), keeps.3)
+
+  pub same_items : {slots : List (Option A)} {start end : ℕ} {items other : List A}
+      → Keeps slots start end items → items ≡ other → Keeps slots start end other
+  same_items {slots = slots} {start = start} {end = end} keeps same = subst (Keeps slots start end) same keeps
+
+  pub unfilled : {one other : List A} → filled one ≡ filled other → one ≡ other
+  unfilled {one = one} {other = other} same =
+      sym (contents_filled one) ∙ ap contents same ∙ contents_filled other
+
+  pub full_by : {slots run : List (Option A)} {start end : ℕ} {items : List A}
+      → Keeps slots start end items → run ≡ between slots start end → AreFull run
+  full_by keeps same i empty = whole_of keeps i (ap (λ it. get_elem? it i) (sym same) ∙ empty)
+
+  -- The slot of an item.
+  pub slot_at : {slots : List (Option A)} {start end : ℕ} {items : List A}
+      → Keeps slots start end items
+      → (i at : ℕ) {x : A} → HasAt items i x → start + i ≡ at → get_elem? slots at ≡ some (some x)
+  slot_at {slots = slots} {items = items} keeps i at found is =
+      ap (get_elem? slots) (sym is) ∙ keeps.3 i (at_bound items i found) ∙ ap some found
+
+  pub item_in : {slots : List (Option A)} {start end : ℕ} {items : List A}
+      → Keeps slots start end items
+      → (i at : ℕ) → start + i ≡ at → i < length items
+      → {x : A} → get_elem? slots at ≡ some (some x) → HasAt items i x
+  item_in {slots = slots} keeps i at is below found =
+      some-injective _ _ (sym (keeps.3 i below) ∙ ap (get_elem? slots) is ∙ found)
+
+mod _ {A : Type 0} where
+  pub same_front : (n : ℕ) (one other : List A) → length one ≡ length other
+      → ((i : ℕ) → i < n → get_elem? one i ≡ get_elem? other i)
+      → take n one ≡ take n other
+  same_front n one other size same = same_elements _ _ λ i. elim (inside_or_not i n) [
+    | inl early ↦ at_take one n i early ∙ same i early ∙ sym (at_take other n i early)
+    | inr late ↦
+        get_elem?-eq-none (take n one) (grind only (lengths, late))
+        ∙ sym (get_elem?-eq-none (take n other) (grind only (lengths, late)))
+  ]

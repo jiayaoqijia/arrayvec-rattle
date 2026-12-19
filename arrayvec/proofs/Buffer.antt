@@ -1,0 +1,576 @@
+-- Copyright 2026 The arrayvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of the elements in place: each method leaves just the slots full that its contract names.
+from RattleGenerated.Prelude use ThisTarget
+mod Buffer {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_bound, at_front, at_set_other, at_set_same, at_take, same_or_not
+from Rattle.core.specs.Unsafe.Slot use AreFullIn, contents, filled
+use Rattle.arrayvec.crate.needs {𝓁} as needs
+from Rattle.arrayvec.crate.proofs.Runs use
+    Keeps, at_dropped, back_run, front_run, full_by, full_of, inserted, inside_or_not, is_of,
+    item_at, joined, keeps_of, kept_run, moved_run, placed, pushed, removed, run_of, same_front,
+    slot_at, swapped, unfilled
+from native.List use drop, get_elem?, length, length-map, lengths, set, take, take_of_length-le
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, some, some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  -- The invariant and the model, as one fact.
+  pub holds : {slots : List (Option A)} {len : ℕ} {items : List A}
+      → len ≤ length slots × AreFullIn slots 0 len
+      → items ≡ contents (take len slots)
+      → Keeps slots 0 len items
+  holds packed is = keeps_of (omega, packed.0) packed.1 is
+
+  pub packed_of : {slots : List (Option A)} {len : ℕ} {items : List A}
+      → Keeps slots 0 len items → len ≤ length slots × AreFullIn slots 0 len
+  packed_of keeps = (keeps.1, full_of keeps)
+
+  pub written : (items : List A) (rest : List (Option A)) {slots : List (Option A)} {len : ℕ}
+      → slots ≡ filled items ++ rest → length items ≡ len → Keeps slots 0 len items
+  written items rest is count = placed [] rest items is 0 _ (refl, omega only count)
+
+  whole_array : (items : List A) {slots : List (Option A)} {len : ℕ}
+      → slots ≡ filled items → length items ≡ len → Keeps slots 0 len items
+  whole_array items is count = written items [] (is ∙ sym (append-nil (filled items))) count
+
+  shorter : {slots new : List (Option A)} {end : ℕ} {items : List A}
+      → Keeps slots 0 end items
+      → (len : ℕ) → len ≤ end → len ≤ length new
+      → ((i : ℕ) → i < len → get_elem? new i ≡ get_elem? slots i)
+      → Keeps new 0 len (take len items)
+  shorter keeps len fits room same =
+      kept_run (front_run keeps len len (omega, fits)) room λ i inside. same i inside.1
+
+  more_run : {slots new : List (Option A)} {end : ℕ} {items : List A}
+      → Keeps slots 0 end items
+      → (more : List A) (rest : List (Option A)) {until : ℕ}
+      → (new ≡ take end slots ++ (filled more ++ rest)) × (until ≡ end + length more)
+      → Keeps new 0 until (items ++ more)
+  more_run {slots = slots} {end = end} keeps more rest (is, count) =
+      let size : length (take end slots) ≡ end = grind only (lengths, keeps.1) in
+      let second = placed (take end slots) rest more is end _ (sym size, count) in
+      joined
+        (kept_run keeps (omega only (second.0, second.1)) λ i inside.
+          ap (λ it. get_elem? it i) is
+          ∙ at_front (take end slots) (filled more ++ rest) i (omega only (size, inside))
+          ∙ at_take slots end i inside.1)
+        second
+
+  front_left : {slots new : List (Option A)} {end : ℕ} {items : List A}
+      → Keeps slots 0 end items
+      → (len : ℕ) (rest : List (Option A)) → len ≤ end
+      → new ≡ take len slots ++ rest
+      → Keeps new 0 len (take len items)
+  front_left {slots = slots} keeps len rest fits is =
+      let size : length (take len slots) ≡ len = grind only (lengths, keeps.1, fits) in
+      shorter keeps len fits (grind only (lengths, size, ap length is)) λ i inside.
+        ap (λ it. get_elem? it i) is
+        ∙ at_front (take len slots) rest i (omega only (size, inside))
+        ∙ at_take slots len i inside
+
+  tail_run : {slots new : List (Option A)} {end : ℕ} {items : List A}
+      → Keeps slots 0 end items
+      → (start count : ℕ) (rest : List (Option A)) → start ≤ end × (count ≡ end - start)
+      → new ≡ take count (drop start slots) ++ rest
+      → Keeps new 0 count (drop start items)
+  tail_run {slots = slots} {new = new} keeps start count rest (fits, is_count) is =
+      let part = take count (drop start slots) in
+      let size : length part ≡ count = grind only (lengths, keeps.1, fits, is_count) in
+      moved_run (back_run keeps start start (omega, fits)) 0 count
+        (omega only is_count, grind only (lengths, size, ap length is)) λ i inside.
+          let small : i < count = omega only (inside, is_count) in
+          let here : 0 + i ≡ i = omega in
+          ap (get_elem? new) here
+          ∙ ap (λ it. get_elem? it i) is
+          ∙ at_front part rest i (omega only (small, size))
+          ∙ at_take (drop start slots) count i small
+          ∙ at_dropped slots start i
+
+empty_list : {A : Type 0} (items : List A) → length items ≡ 0 → items ≡ []
+empty_list [] _ = refl
+empty_list (_ ∷ _) is = absurd (omega only is)
+
+pub impl-ArrayVec-T-CAP-from_array-invariant_of-result : needs.impl-ArrayVec-T-CAP-from_array-invariant_of-result-goal
+impl-ArrayVec-T-CAP-from_array-invariant_of-result _ known =
+    record { packed = packed_of (whole_array known.args.items known.from_array.ensures.value known.ranges.items-length); }
+
+pub impl-ArrayVec-T-CAP-from_array-returns : needs.impl-ArrayVec-T-CAP-from_array-returns-goal
+impl-ArrayVec-T-CAP-from_array-returns _ known =
+    sym (is_of (whole_array known.args.items known.from_array.ensures.value known.ranges.items-length))
+
+pub impl-ArrayVec-T-CAP-len-returns-clause-is : needs.impl-ArrayVec-T-CAP-len-returns-clause-is-goal
+impl-ArrayVec-T-CAP-len-returns-clause-is _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    omega only keeps.2
+
+pub impl-ArrayVec-T-CAP-capacity-returns-clause-fits : needs.impl-ArrayVec-T-CAP-capacity-returns-clause-fits-goal
+impl-ArrayVec-T-CAP-capacity-returns-clause-fits _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    omega only (keeps.1, keeps.2, known.ranges-fields_of-self.self-slots-length)
+
+pub impl-ArrayVec-T-CAP-is_full-returns : needs.impl-ArrayVec-T-CAP-is_full-returns-goal
+impl-ArrayVec-T-CAP-is_full-returns _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    grind only keeps.2
+
+pub impl-ArrayVec-T-CAP-as_slice-values-requires : needs.impl-ArrayVec-T-CAP-as_slice-values-requires-goal
+impl-ArrayVec-T-CAP-as_slice-values-requires _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    full_by keeps known.split_at.ensures.front
+
+pub impl-ArrayVec-T-CAP-as_slice-returns : needs.impl-ArrayVec-T-CAP-as_slice-returns-goal
+impl-ArrayVec-T-CAP-as_slice-returns _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    unfilled (sym known.values.ensures.value ∙ known.split_at.ensures.front ∙ run_of keeps)
+
+pub impl-ArrayVec-T-CAP-as_mut_slice-values_mut-requires : needs.impl-ArrayVec-T-CAP-as_mut_slice-values_mut-requires-goal
+impl-ArrayVec-T-CAP-as_mut_slice-values_mut-requires _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    full_by keeps known.split_at_mut.ensures.front
+
+pub impl-ArrayVec-T-CAP-as_mut_slice-returns-clause-before : needs.impl-ArrayVec-T-CAP-as_mut_slice-returns-clause-before-goal
+impl-ArrayVec-T-CAP-as_mut_slice-returns-clause-before _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    unfilled (sym known.values_mut.ensures.before ∙ known.split_at_mut.ensures.front ∙ run_of keeps)
+
+pub impl-ArrayVec-T-CAP-as_mut_slice-invariant_of-self : needs.impl-ArrayVec-T-CAP-as_mut_slice-invariant_of-self-goal
+impl-ArrayVec-T-CAP-as_mut_slice-invariant_of-self _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    record { packed = packed_of (written known.borrow-2.new known.split_at_mut.result.1.new
+      (known.end-slots ∙ known.split_at_mut.ensures.writes_back
+        ∙ ap (λ it. it ++ known.split_at_mut.result.1.new)
+            (known.end-value-field-0 ∙ known.values_mut.ensures.after ∙ ap filled (known.end-value ∙ known.end-value-2)))
+      (known.borrow-2.length ∙ ap length (unfilled (sym known.values_mut.ensures.before ∙ known.split_at_mut.ensures.front ∙ run_of keeps))
+        ∙ (let count : length known.args.self.old ≡ old.len = omega only keeps.2 in count))); }
+
+pub impl-ArrayVec-T-CAP-as_mut_slice-returns-clause-after : needs.impl-ArrayVec-T-CAP-as_mut_slice-returns-clause-after-goal
+impl-ArrayVec-T-CAP-as_mut_slice-returns-clause-after _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    known.end-self ∙ sym (is_of (written known.borrow-2.new known.split_at_mut.result.1.new
+      (known.end-slots ∙ known.split_at_mut.ensures.writes_back
+        ∙ ap (λ it. it ++ known.split_at_mut.result.1.new)
+            (known.end-value-field-0 ∙ known.values_mut.ensures.after ∙ ap filled (known.end-value ∙ known.end-value-2)))
+      (known.borrow-2.length ∙ ap length (unfilled (sym known.values_mut.ensures.before ∙ known.split_at_mut.ensures.front ∙ run_of keeps))
+        ∙ (let count : length known.args.self.old ≡ old.len = omega only keeps.2 in count))))
+
+pub impl-ArrayVec-T-CAP-put-in_bounds-self-slots : needs.impl-ArrayVec-T-CAP-put-in_bounds-self-slots-goal
+impl-ArrayVec-T-CAP-put-in_bounds-self-slots generics known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let room : old.len < generics.CAP = grind (known.requires, keeps.1, keeps.2, known.ranges-fields_of-self.self-slots-length) in
+    room
+
+pub impl-ArrayVec-T-CAP-put-overflow_add-len : needs.impl-ArrayVec-T-CAP-put-overflow_add-len-goal
+impl-ArrayVec-T-CAP-put-overflow_add-len _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    omega (at_bound old.slots old.len known.element-self-slots.is, known.ranges-fields_of-self.self-slots-length, known.ranges.generics-CAP)
+
+pub impl-ArrayVec-T-CAP-put-invariant_of-self : needs.impl-ArrayVec-T-CAP-put-invariant_of-self-goal
+impl-ArrayVec-T-CAP-put-invariant_of-self _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    record { packed = packed_of (pushed keeps known.args.element known.put.ensures.value (at_bound old.slots old.len known.element-self-slots.is)); }
+
+pub impl-ArrayVec-T-CAP-put-returns : needs.impl-ArrayVec-T-CAP-put-returns-goal
+impl-ArrayVec-T-CAP-put-returns _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    known.end-self ∙ sym (is_of (pushed keeps known.args.element known.put.ensures.value (at_bound old.slots old.len known.element-self-slots.is)))
+
+pub impl-ArrayVec-T-CAP-pop-invariant_of-self : needs.impl-ArrayVec-T-CAP-pop-invariant_of-self-goal
+impl-ArrayVec-T-CAP-pop-invariant_of-self _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    record { packed = packed_of (shorter keeps (old.len - 1) omega
+      (grind (lengths, keeps.1)) λ i inside. at_set_other old.slots (old.len - 1) i known.borrow-take.new (omega only inside)); }
+
+pub impl-ArrayVec-T-CAP-pop-returns-clause-rest : needs.impl-ArrayVec-T-CAP-pop-returns-clause-rest-goal
+impl-ArrayVec-T-CAP-pop-returns-clause-rest _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    known.end-self ∙ sym (is_of (shorter keeps (old.len - 1) omega
+      (grind (lengths, keeps.1)) λ i inside. at_set_other old.slots (old.len - 1) i known.borrow-take.new (omega only inside)))
+    ∙ ap (λ n. take n known.args.self.old) (let count : old.len - 1 ≡ length known.args.self.old - 1 = omega only keeps.2 in count)
+
+pub impl-ArrayVec-T-CAP-pop-returns-clause-last : needs.impl-ArrayVec-T-CAP-pop-returns-clause-last-goal
+impl-ArrayVec-T-CAP-pop-returns-clause-last _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let count : old.len - 1 ≡ length known.args.self.old - 1 = omega only keeps.2 in
+    sym (item_at keeps (old.len - 1) (omega known.if-len-eq0.is) (known.element-self-slots.is ∙ ap some known.take.ensures.value))
+    ∙ ap (get_elem? known.args.self.old) count
+
+pub impl-ArrayVec-T-CAP-put_at-overflow_add-index : needs.impl-ArrayVec-T-CAP-put_at-overflow_add-index-goal
+impl-ArrayVec-T-CAP-put_at-overflow_add-index generics known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let room : old.len < generics.CAP = grind (known.requires.1, keeps.1, keeps.2, known.ranges-fields_of-self.self-slots-length) in
+    omega (room, (let below : known.args.index ≤ old.len = omega only (known.requires.0, keeps.2) in below), known.ranges.generics-CAP)
+
+pub impl-ArrayVec-T-CAP-put_at-move_within-requires-clause-target_fits : needs.impl-ArrayVec-T-CAP-put_at-move_within-requires-clause-target_fits-goal
+impl-ArrayVec-T-CAP-put_at-move_within-requires-clause-target_fits generics known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let room : old.len < generics.CAP = grind (known.requires.1, keeps.1, keeps.2, known.ranges-fields_of-self.self-slots-length) in
+    omega (room, (let below : known.args.index ≤ old.len = omega only (known.requires.0, keeps.2) in below), known.ranges-fields_of-self.self-slots-length)
+
+pub impl-ArrayVec-T-CAP-put_at-in_bounds-self-slots : needs.impl-ArrayVec-T-CAP-put_at-in_bounds-self-slots-goal
+impl-ArrayVec-T-CAP-put_at-in_bounds-self-slots generics known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let room : old.len < generics.CAP = grind (known.requires.1, keeps.1, keeps.2, known.ranges-fields_of-self.self-slots-length) in
+    omega (room, (let below : known.args.index ≤ old.len = omega only (known.requires.0, keeps.2) in below))
+
+pub impl-ArrayVec-T-CAP-put_at-overflow_add-len : needs.impl-ArrayVec-T-CAP-put_at-overflow_add-len-goal
+impl-ArrayVec-T-CAP-put_at-overflow_add-len generics known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let room : old.len < generics.CAP = grind (known.requires.1, keeps.1, keeps.2, known.ranges-fields_of-self.self-slots-length) in
+    omega (room, known.ranges.generics-CAP)
+
+pub impl-ArrayVec-T-CAP-put_at-invariant_of-self : needs.impl-ArrayVec-T-CAP-put_at-invariant_of-self-goal
+impl-ArrayVec-T-CAP-put_at-invariant_of-self _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    record { packed = packed_of (inserted keeps known.args.index
+      ((let below : known.args.index ≤ old.len = omega only (known.requires.0, keeps.2) in below), (let room : old.len < length old.slots = grind (known.requires.1, keeps.1, keeps.2, known.ranges-fields_of-self.self-slots-length) in room),
+        known.ranges-returned-self-slots.self-slots-length ∙ sym known.ranges-fields_of-self.self-slots-length)
+      known.move_within.ensures.gains known.move_within.ensures.keeps known.args.element known.put.ensures.value); }
+
+pub impl-ArrayVec-T-CAP-put_at-returns : needs.impl-ArrayVec-T-CAP-put_at-returns-goal
+impl-ArrayVec-T-CAP-put_at-returns _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    known.end-self ∙ sym (is_of (inserted keeps known.args.index
+      ((let below : known.args.index ≤ old.len = omega only (known.requires.0, keeps.2) in below), (let room : old.len < length old.slots = grind (known.requires.1, keeps.1, keeps.2, known.ranges-fields_of-self.self-slots-length) in room),
+        known.ranges-returned-self-slots.self-slots-length ∙ sym known.ranges-fields_of-self.self-slots-length)
+      known.move_within.ensures.gains known.move_within.ensures.keeps known.args.element known.put.ensures.value))
+
+pub impl-ArrayVec-T-CAP-take_at-invariant_of-self : needs.impl-ArrayVec-T-CAP-take_at-invariant_of-self-goal
+impl-ArrayVec-T-CAP-take_at-invariant_of-self _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    record { packed = packed_of (removed keeps known.args.index
+      ((let below : known.args.index < old.len = omega only (known.requires, keeps.2) in below), known.ranges-returned-self-slots.self-slots-length ∙ sym known.ranges-fields_of-self.self-slots-length)
+      (λ i low high. known.move_within.ensures.gains i low (omega only high)) (λ i. known.move_within.ensures.keeps i)); }
+
+pub impl-ArrayVec-T-CAP-take_at-returns-clause-rest : needs.impl-ArrayVec-T-CAP-take_at-returns-clause-rest-goal
+impl-ArrayVec-T-CAP-take_at-returns-clause-rest _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    known.end-self ∙ sym (is_of (removed keeps known.args.index
+      ((let below : known.args.index < old.len = omega only (known.requires, keeps.2) in below), known.ranges-returned-self-slots.self-slots-length ∙ sym known.ranges-fields_of-self.self-slots-length)
+      (λ i low high. known.move_within.ensures.gains i low (omega only high)) (λ i. known.move_within.ensures.keeps i)))
+
+pub impl-ArrayVec-T-CAP-take_at-returns : needs.impl-ArrayVec-T-CAP-take_at-returns-goal
+impl-ArrayVec-T-CAP-take_at-returns _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    item_at keeps known.args.index (let below : known.args.index < old.len = omega only (known.requires, keeps.2) in below) (known.element-self-slots.is ∙ ap some known.take-element.ensures.value)
+
+pub impl-ArrayVec-T-CAP-swap_out-invariant_of-self : needs.impl-ArrayVec-T-CAP-swap_out-invariant_of-self-goal
+impl-ArrayVec-T-CAP-swap_out-invariant_of-self _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    record { packed = packed_of (swapped keeps known.args.index ((let below : known.args.index < old.len = omega only (known.requires, keeps.2) in below), grind only lengths)
+      (λ i inside _. at_set_other old.slots (old.len - 1) i known.borrow-take.new (omega only inside))
+      (λ inside. absurd (omega only (inside, known.if-index-len.is))) known.take-last.result); }
+
+pub impl-ArrayVec-T-CAP-swap_out-returns-then-index-len-clause-rest : needs.impl-ArrayVec-T-CAP-swap_out-returns-then-index-len-clause-rest-goal
+impl-ArrayVec-T-CAP-swap_out-returns-then-index-len-clause-rest _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    known.end-self ∙ sym (is_of (swapped keeps known.args.index ((let below : known.args.index < old.len = omega only (known.requires, keeps.2) in below), grind only lengths)
+      (λ i inside _. at_set_other old.slots (old.len - 1) i known.borrow-take.new (omega only inside))
+      (λ inside. absurd (omega only (inside, known.if-index-len.is))) known.take-last.result))
+
+pub impl-ArrayVec-T-CAP-swap_out-returns-then-index-len : needs.impl-ArrayVec-T-CAP-swap_out-returns-then-index-len-goal
+impl-ArrayVec-T-CAP-swap_out-returns-then-index-len _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    item_at keeps known.args.index (let below : known.args.index < old.len = omega only (known.requires, keeps.2) in below)
+      (ap (get_elem? old.slots) known.if-index-len.is ∙ known.element-self-slots.is ∙ ap some known.take-last.ensures.value)
+
+pub impl-ArrayVec-T-CAP-swap_out-get_mut-requires : needs.impl-ArrayVec-T-CAP-swap_out-get_mut-requires-goal
+impl-ArrayVec-T-CAP-swap_out-get_mut-requires _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    λ empty. full_of keeps known.args.index omega (let below : known.args.index < old.len = omega only (known.requires, keeps.2) in below)
+      (sym (at_set_other old.slots (old.len - 1) known.args.index known.borrow-take.new known.if-index-len.is)
+        ∙ known.element-self-slots-2.is ∙ ap some empty)
+
+pub impl-ArrayVec-T-CAP-swap_out-invariant_of-self-2 : needs.impl-ArrayVec-T-CAP-swap_out-invariant_of-self-2-goal
+impl-ArrayVec-T-CAP-swap_out-invariant_of-self-2 _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    record { packed = packed_of (swapped keeps known.args.index ((let below : known.args.index < old.len = omega only (known.requires, keeps.2) in below), grind only lengths)
+      (λ i inside other.
+        at_set_other (set old.slots (old.len - 1) known.borrow-take.new) known.args.index i known.borrow-get_mut.new other
+        ∙ at_set_other old.slots (old.len - 1) i known.borrow-take.new (omega only inside))
+      (λ inside.
+        at_set_same (set old.slots (old.len - 1) known.borrow-take.new) known.args.index known.borrow-get_mut.new
+          (at_bound _ known.args.index known.element-self-slots-2.is)
+        ∙ ap some (known.get_mut.ensures.writes_back ∙ ap some known.replace.ensures.unnamed-2 ∙ sym known.take-last.ensures.value)
+        ∙ sym known.element-self-slots.is) known.replace.result); }
+
+pub impl-ArrayVec-T-CAP-swap_out-returns-clause-rest : needs.impl-ArrayVec-T-CAP-swap_out-returns-clause-rest-goal
+impl-ArrayVec-T-CAP-swap_out-returns-clause-rest _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    known.end-self ∙ sym (is_of (swapped keeps known.args.index ((let below : known.args.index < old.len = omega only (known.requires, keeps.2) in below), grind only lengths)
+      (λ i inside other.
+        at_set_other (set old.slots (old.len - 1) known.borrow-take.new) known.args.index i known.borrow-get_mut.new other
+        ∙ at_set_other old.slots (old.len - 1) i known.borrow-take.new (omega only inside))
+      (λ inside.
+        at_set_same (set old.slots (old.len - 1) known.borrow-take.new) known.args.index known.borrow-get_mut.new
+          (at_bound _ known.args.index known.element-self-slots-2.is)
+        ∙ ap some (known.get_mut.ensures.writes_back ∙ ap some known.replace.ensures.unnamed-2 ∙ sym known.take-last.ensures.value)
+        ∙ sym known.element-self-slots.is) known.replace.result))
+
+pub impl-ArrayVec-T-CAP-swap_out-returns : needs.impl-ArrayVec-T-CAP-swap_out-returns-goal
+impl-ArrayVec-T-CAP-swap_out-returns _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    item_at keeps known.args.index (let below : known.args.index < old.len = omega only (known.requires, keeps.2) in below)
+      (sym (at_set_other old.slots (old.len - 1) known.args.index known.borrow-take.new known.if-index-len.is)
+        ∙ known.element-self-slots-2.is
+        ∙ ap some (known.get_mut.ensures.value ∙ ap some (sym known.replace.ensures.value)))
+
+pub impl-ArrayVec-T-CAP-put_at-overflow_sub-len : needs.impl-ArrayVec-T-CAP-put_at-overflow_sub-len-goal
+impl-ArrayVec-T-CAP-put_at-overflow_sub-len _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    omega only (known.requires.0, keeps.2)
+
+pub impl-ArrayVec-T-CAP-put_at-move_within-requires-clause-source_fits : needs.impl-ArrayVec-T-CAP-put_at-move_within-requires-clause-source_fits-goal
+impl-ArrayVec-T-CAP-put_at-move_within-requires-clause-source_fits _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    omega only (known.requires.0, keeps.1, keeps.2)
+
+pub impl-ArrayVec-T-CAP-take_at-in_bounds-self-slots : needs.impl-ArrayVec-T-CAP-take_at-in_bounds-self-slots-goal
+impl-ArrayVec-T-CAP-take_at-in_bounds-self-slots _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let below : known.args.index < old.len = omega only (known.requires, keeps.2) in
+    omega only (below, keeps.1, known.ranges-fields_of-self.self-slots-length)
+
+pub impl-ArrayVec-T-CAP-take_at-take-element-requires : needs.impl-ArrayVec-T-CAP-take_at-take-element-requires-goal
+impl-ArrayVec-T-CAP-take_at-take-element-requires _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let below : known.args.index < old.len = omega only (known.requires, keeps.2) in
+    λ empty. full_of keeps known.args.index omega below (known.element-self-slots.is ∙ ap some empty)
+
+pub impl-ArrayVec-T-CAP-take_at-overflow_add-index : needs.impl-ArrayVec-T-CAP-take_at-overflow_add-index-goal
+impl-ArrayVec-T-CAP-take_at-overflow_add-index _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let below : known.args.index < old.len = omega only (known.requires, keeps.2) in
+    omega only (below, known.ranges-fields_of-self.self-len)
+
+pub impl-ArrayVec-T-CAP-take_at-overflow_sub-len : needs.impl-ArrayVec-T-CAP-take_at-overflow_sub-len-goal
+impl-ArrayVec-T-CAP-take_at-overflow_sub-len _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let below : known.args.index < old.len = omega only (known.requires, keeps.2) in
+    omega only below
+
+pub impl-ArrayVec-T-CAP-take_at-overflow_sub-len-2 : needs.impl-ArrayVec-T-CAP-take_at-overflow_sub-len-2-goal
+impl-ArrayVec-T-CAP-take_at-overflow_sub-len-2 _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let below : known.args.index < old.len = omega only (known.requires, keeps.2) in
+    omega only below
+
+pub impl-ArrayVec-T-CAP-take_at-move_within-requires-clause-source_fits : needs.impl-ArrayVec-T-CAP-take_at-move_within-requires-clause-source_fits-goal
+impl-ArrayVec-T-CAP-take_at-move_within-requires-clause-source_fits _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let below : known.args.index < old.len = omega only (known.requires, keeps.2) in
+    grind only (lengths, below, keeps.1)
+
+pub impl-ArrayVec-T-CAP-take_at-move_within-requires-clause-target_fits : needs.impl-ArrayVec-T-CAP-take_at-move_within-requires-clause-target_fits-goal
+impl-ArrayVec-T-CAP-take_at-move_within-requires-clause-target_fits _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let below : known.args.index < old.len = omega only (known.requires, keeps.2) in
+    grind only (lengths, below, keeps.1)
+
+pub impl-ArrayVec-T-CAP-swap_out-in_bounds-self-slots-2 : needs.impl-ArrayVec-T-CAP-swap_out-in_bounds-self-slots-2-goal
+impl-ArrayVec-T-CAP-swap_out-in_bounds-self-slots-2 _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let below : known.args.index < old.len = omega only (known.requires, keeps.2) in
+    omega only (below, keeps.1, known.ranges-fields_of-self.self-slots-length)
+
+pub impl-ArrayVec-T-CAP-try_extend_from_slice-returns-then-count-eq0 : needs.impl-ArrayVec-T-CAP-try_extend_from_slice-returns-then-count-eq0-goal
+impl-ArrayVec-T-CAP-try_extend_from_slice-returns-then-count-eq0 _ known =
+    let nothing : length known.args.other.now ≡ 0 =
+      omega only (known.if-count-eq0.is, known.len-count.ensures.value) in
+    (omega only (nothing, known.remaining_capacity.ensures.value),
+      known.end-self ∙ sym (append-nil known.args.self.old)
+      ∙ ap (λ it. known.args.self.old ++ it) (sym (empty_list known.args.other.now nothing)))
+
+pub impl-ArrayVec-T-CAP-try_extend_from_slice-split_at_mut-2-requires : needs.impl-ArrayVec-T-CAP-try_extend_from_slice-split_at_mut-2-requires-goal
+impl-ArrayVec-T-CAP-try_extend_from_slice-split_at_mut-2-requires _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let room : old.len + known.len-count.result ≤ length old.slots =
+      omega only (keeps.2, known.if-count-remaining_capacity.is, known.remaining_capacity.ensures.value, known.ranges-fields_of-self.self-slots-length) in
+    grind only (lengths, room, known.split_at_mut.ensures.rest)
+
+pub impl-ArrayVec-T-CAP-try_extend_from_slice-copy_from-requires : needs.impl-ArrayVec-T-CAP-try_extend_from_slice-copy_from-requires-goal
+impl-ArrayVec-T-CAP-try_extend_from_slice-copy_from-requires _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let room : old.len + known.len-count.result ≤ length old.slots =
+      omega only (keeps.2, known.if-count-remaining_capacity.is, known.remaining_capacity.ensures.value, known.ranges-fields_of-self.self-slots-length) in
+    (omega only (known.if-count-eq0.is, known.len-count.ensures.value),
+      grind only (lengths, room, known.split_at_mut.ensures.rest, known.split_at_mut-2.ensures.front, known.len-count.ensures.value))
+
+pub impl-ArrayVec-T-CAP-try_extend_from_slice-invariant_of-self : needs.impl-ArrayVec-T-CAP-try_extend_from_slice-invariant_of-self-goal
+impl-ArrayVec-T-CAP-try_extend_from_slice-invariant_of-self _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let items = known.args.other.now in
+    let rest = known.split_at_mut-2.result.1.new in
+    let is : known.borrow-slots.new ≡ take old.len old.slots ++ (filled items ++ rest) =
+      known.end-slots
+      ∙ known.split_at_mut.ensures.writes_back
+      ∙ ap (λ it. it ++ known.split_at_mut.result.1.new) (known.end-value-2.0 ∙ known.split_at_mut.ensures.front)
+      ∙ ap (λ it. take old.len old.slots ++ it) (
+        known.end-value-2.1.0
+        ∙ known.split_at_mut-2.ensures.writes_back
+        ∙ ap (λ it. it ++ rest) (known.end-value.0 ∙ known.copy_from.ensures.value)) in
+    let after = more_run keeps items rest (is, omega only known.len-count.ensures.value) in
+    record { packed = packed_of after; }
+
+pub impl-ArrayVec-T-CAP-try_extend_from_slice-returns : needs.impl-ArrayVec-T-CAP-try_extend_from_slice-returns-goal
+impl-ArrayVec-T-CAP-try_extend_from_slice-returns _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let items = known.args.other.now in
+    let rest = known.split_at_mut-2.result.1.new in
+    let is : known.borrow-slots.new ≡ take old.len old.slots ++ (filled items ++ rest) =
+      known.end-slots
+      ∙ known.split_at_mut.ensures.writes_back
+      ∙ ap (λ it. it ++ known.split_at_mut.result.1.new) (known.end-value-2.0 ∙ known.split_at_mut.ensures.front)
+      ∙ ap (λ it. take old.len old.slots ++ it) (
+        known.end-value-2.1.0
+        ∙ known.split_at_mut-2.ensures.writes_back
+        ∙ ap (λ it. it ++ rest) (known.end-value.0 ∙ known.copy_from.ensures.value)) in
+    let after = more_run keeps items rest (is, omega only known.len-count.ensures.value) in
+    (omega only (known.if-count-remaining_capacity.is, known.remaining_capacity.ensures.value, known.len-count.ensures.value),
+      known.end-self ∙ sym (is_of after))
+
+pub impl-ArrayVec-T-CAP-take_array-take_array-requires : needs.impl-ArrayVec-T-CAP-take_array-take_array-requires-goal
+impl-ArrayVec-T-CAP-take_array-take_array-requires _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    full_by keeps (let full : length old.slots ≤ old.len = grind (known.requires, keeps.2, known.ranges-fields_of-self.self-slots-length) in sym (take_of_length-le old.slots full))
+
+pub impl-ArrayVec-T-CAP-take_array-returns-clause-takes : needs.impl-ArrayVec-T-CAP-take_array-returns-clause-takes-goal
+impl-ArrayVec-T-CAP-take_array-returns-clause-takes _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    unfilled (sym known.take_array.ensures.values ∙ (let full : length old.slots ≤ old.len = grind (known.requires, keeps.2, known.ranges-fields_of-self.self-slots-length) in sym (take_of_length-le old.slots full)) ∙ run_of keeps)
+
+pub impl-ArrayVec-T-CAP-2-truncate-returns-then-len-end-clause-keeps : needs.impl-ArrayVec-T-CAP-2-truncate-returns-then-len-end-clause-keeps-goal
+impl-ArrayVec-T-CAP-2-truncate-returns-then-len-end-clause-keeps _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    known.end-self ∙ sym (take_of_length-le known.args.self.old (omega only (keeps.2, known.if-len-end.is)))
+
+pub impl-ArrayVec-T-CAP-2-truncate-invariant_of-self : needs.impl-ArrayVec-T-CAP-2-truncate-invariant_of-self-goal
+impl-ArrayVec-T-CAP-2-truncate-invariant_of-self _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    record { packed = packed_of (shorter keeps known.args.len (omega only known.if-len-end.is)
+      (omega only (known.drop_range.ensures.len, keeps.1, known.if-len-end.is)) λ i inside.
+        sym (at_take known.borrow-drop_range.new known.args.len i inside)
+        ∙ ap (λ it. get_elem? it i) known.drop_range.ensures.keeps
+        ∙ at_take old.slots known.args.len i inside); }
+
+pub impl-ArrayVec-T-CAP-2-truncate-returns-clause-keeps : needs.impl-ArrayVec-T-CAP-2-truncate-returns-clause-keeps-goal
+impl-ArrayVec-T-CAP-2-truncate-returns-clause-keeps _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    known.end-self ∙ sym (is_of (shorter keeps known.args.len (omega only known.if-len-end.is)
+      (omega only (known.drop_range.ensures.len, keeps.1, known.if-len-end.is)) λ i inside.
+        sym (at_take known.borrow-drop_range.new known.args.len i inside)
+        ∙ ap (λ it. get_elem? it i) known.drop_range.ensures.keeps
+        ∙ at_take old.slots known.args.len i inside))
+
+pub impl-ArrayVec-T-CAP-2-truncate-returns-then-len-end-clause-drops : needs.impl-ArrayVec-T-CAP-2-truncate-returns-then-len-end-clause-drops-goal
+impl-ArrayVec-T-CAP-2-truncate-returns-then-len-end-clause-drops _ known i x from found =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    absurd (omega only (at_bound known.args.self.old i found, from, keeps.2, known.if-len-end.is))
+
+pub impl-ArrayVec-T-CAP-2-truncate-returns-clause-drops : needs.impl-ArrayVec-T-CAP-2-truncate-returns-clause-drops-goal
+impl-ArrayVec-T-CAP-2-truncate-returns-clause-drops _ known i x from found =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let below = at_bound known.args.self.old i found in
+    known.drop_range.ensures.drops i x from (omega only (below, keeps.2)) (slot_at keeps i i found omega)
+
+-- ---- Dropping a range
+
+pub drop_range-loop-index-preserved : needs.drop_range-loop-index-preserved-goal
+drop_range-loop-index-preserved _ known =
+    let now = known.loop-index in
+    let (bounds, same, dropped) = now.invariant in
+    let next = known.index.is in
+    let left = known.borrow-clear.new in
+    (grind only (lengths, bounds, next, known.loop-index-test.is),
+      (λ i outside.
+        let other : i ≢ now.index = λ is. elim outside [
+          | inl early ↦ absurd (omega only (early, is, bounds.0))
+          | inr late ↦ absurd (omega only (late, is, next))
+        ] in
+        let before : (i < known.args.start) ⊎ (now.index ≤ i) = elim outside [
+          | inl early ↦ inl early
+          | inr late ↦ inr (omega only (late, next))
+        ] in
+        at_set_other now.slots now.index i left other ∙ same i before),
+      λ i value from below found. elim (same_or_not i now.index) [
+        | inl is ↦
+            let held : some known.element-slots.value ≡ some (some value) =
+              sym known.element-slots.is
+              ∙ ap (get_elem? now.slots) (sym is)
+              ∙ same i (inr (omega only is))
+              ∙ found in
+            known.clear.ensures.drops value (some-injective _ _ held)
+        | inr other ↦ dropped i value from (less below next other) found
+      ])
+  where
+    less : {i index next : ℕ} → i < next → next ≡ index + 1 → i ≢ index → i < index
+    less {i} {index} below is other = elim (inside_or_not i index) [
+      | inl early ↦ early
+      | inr late ↦ absurd (other (omega only (below, is, late)))
+    ]
+
+pub drop_range-returns-clause-keeps : needs.drop_range-returns-clause-keeps-goal
+drop_range-returns-clause-keeps _ known =
+    let now = known.loop-index in
+    let (bounds, same, _) = now.invariant in
+    ap (take known.args.start) known.end-slots
+    ∙ same_front known.args.start now.slots known.args.slots.old bounds.2 λ i early. same i (inl early)

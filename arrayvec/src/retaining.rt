@@ -1,0 +1,37 @@
+// Copyright 2026 The arrayvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Moving the elements that stay to the front.
+
+use std::marker::Unconditional;
+use std::slot::Slot;
+
+/// Moves the values that `keep` wants to the front, in order, and drops the others. It says how many stay.
+#[inline]
+pub(crate) fn retain<T: Drop, F>(slots: &mut [Slot<T>], len: usize, mut keep: F) -> usize
+where
+    F: FnMut(&mut T) -> bool + Unconditional + Drop,
+    requires { len ≤ length slots.old × specs.slot.AreFullIn slots.old 0 len }
+    ensures fits { result ≤ length slots.new }
+    ensures full { specs.slot.AreFullIn slots.new 0 result }
+    ensures retains {
+        specs.retaining.RetainsChanged (specs.OrDrops F-FnMut.post T-Drop.dropped) keep
+          (specs.slot.contents (take len slots.old))
+          (specs.slot.contents (take result slots.new))
+    }
+{
+    let (mut index, mut kept) = (0, 0);
+    while index < len {
+        if keep(slots[index].get_mut()) {
+            if kept != index {
+                let value = slots[index].take();
+                slots[kept].put(value);
+            }
+            kept += 1;
+        } else {
+            slots[index].clear();
+        }
+        index += 1;
+    }
+    kept
+}

@@ -1,0 +1,87 @@
+-- Copyright 2026 The arrayvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The laws of comparing and hashing. A `ArrayVec` compares and hashes as the list of its elements, and an
+-- `ArrayString` as the list of its bytes. So they are the laws of lists, which Rattle's library proves.
+from RattleGenerated.Prelude use ThisTarget
+mod impl_proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+use Rattle.core.contracts {𝓁} as core
+use Rattle.core.specs.Lemmas.Traits.Cmp as laws
+use Rattle.core.specs.Lemmas.Traits.Hash as hash_laws
+use Rattle.core.specs.Lemmas.Traits.PartialCmp as partial_laws
+use Rattle.core.specs.Traits.Cmp as cmp
+use Rattle.core.specs.Traits.Hash as hash
+from std.List use List
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+mod _ (T : Type 0) (CAP : ℕ) (T-PartialEq : core.cmp-PartialEq-Members T) where
+  pub traits-impl-PartialEq-for-ArrayVec-T-CAP-laws :
+      cmp.IsPartialEquivalence (cmp.list_eq T-PartialEq.eq)
+  traits-impl-PartialEq-for-ArrayVec-T-CAP-laws = partial_laws.list_equal T-PartialEq.laws
+
+mod _ (T : Type 0) (CAP : ℕ) (T-PartialEq : core.cmp-PartialEq-Members T)
+    (T-Eq : core.cmp-Eq-Members T T-PartialEq) where
+  pub traits-impl-Eq-for-ArrayVec-T-CAP-laws : cmp.IsEquivalence (cmp.list_eq T-PartialEq.eq)
+  traits-impl-Eq-for-ArrayVec-T-CAP-laws = laws.list_equal T-Eq.laws
+
+mod _ (T : Type 0) (CAP : ℕ) (T-PartialEq : core.cmp-PartialEq-Members T)
+    (T-PartialOrd : core.cmp-PartialOrd-Members T T-PartialEq) where
+  pub traits-impl-PartialOrd-for-ArrayVec-T-CAP-laws :
+      cmp.IsPartialOrder
+        (cmp.list_eq T-PartialEq.eq)
+        (cmp.list_partial_cmp T-PartialOrd.partial_cmp)
+  traits-impl-PartialOrd-for-ArrayVec-T-CAP-laws = partial_laws.list_order T-PartialOrd.laws
+
+mod _ (T : Type 0) (CAP : ℕ) (T-PartialEq : core.cmp-PartialEq-Members T)
+    (T-Eq : core.cmp-Eq-Members T T-PartialEq)
+    (T-PartialOrd : core.cmp-PartialOrd-Members T T-PartialEq)
+    (T-Ord : core.cmp-Ord-Members T T-PartialEq T-Eq T-PartialOrd) where
+  pub traits-impl-Ord-for-ArrayVec-T-CAP-total : cmp.IsTotalOrder (cmp.list_cmp T-Ord.cmp)
+  traits-impl-Ord-for-ArrayVec-T-CAP-total = laws.list_total T-Ord.total
+
+  pub traits-impl-Ord-for-ArrayVec-T-CAP-matches_partial_cmp : (x y : List T)
+      → cmp.list_partial_cmp T-PartialOrd.partial_cmp x y ≡ some (cmp.list_cmp T-Ord.cmp x y)
+  traits-impl-Ord-for-ArrayVec-T-CAP-matches_partial_cmp =
+      λ x y. laws.list_partial T-Ord.matches_partial_cmp x y
+
+  pub traits-impl-Ord-for-ArrayVec-T-CAP-matches_eq :
+      (x y : List T) → cmp.list_eq T-PartialEq.eq x y ≡ cmp.is_eq (cmp.list_cmp T-Ord.cmp x y)
+  traits-impl-Ord-for-ArrayVec-T-CAP-matches_eq =
+      λ x y. laws.list_ties T-PartialEq.eq T-Ord.cmp T-Ord.matches_eq x y
+
+mod _ (T : Type 0) (CAP : ℕ) (T-PartialEq : core.cmp-PartialEq-Members T)
+    (T-Eq : core.cmp-Eq-Members T T-PartialEq)
+    (T-Hash : core.hash-Hash-Members T T-PartialEq T-Eq) where
+  pub traits-impl-Hash-for-ArrayVec-T-CAP-respects_eq :
+      hash_laws.Respects (cmp.list_eq T-PartialEq.eq) (hash.slice T-Hash.is_byte T-Hash.hash)
+  traits-impl-Hash-for-ArrayVec-T-CAP-respects_eq =
+      hash_laws.of_slices T-PartialEq.eq T-Hash.hash T-Hash.respects_eq T-Hash.is_byte
+
+mod _ (CAP : ℕ) where
+  pub string-impl-PartialEq-for-ArrayString-CAP-laws : cmp.IsPartialEquivalence cmp.text_eq
+  string-impl-PartialEq-for-ArrayString-CAP-laws = partial_laws.of_ties laws.text_total
+
+  pub string-impl-Eq-for-ArrayString-CAP-laws : cmp.IsEquivalence cmp.text_eq
+  string-impl-Eq-for-ArrayString-CAP-laws = laws.ties laws.text_total
+
+  pub string-impl-PartialOrd-for-ArrayString-CAP-laws :
+      cmp.IsPartialOrder cmp.text_eq λ x y. some (cmp.text_cmp x y)
+  string-impl-PartialOrd-for-ArrayString-CAP-laws = partial_laws.of_total laws.text_total
+
+  pub string-impl-Ord-for-ArrayString-CAP-total : cmp.IsTotalOrder cmp.text_cmp
+  string-impl-Ord-for-ArrayString-CAP-total = laws.text_total
+
+  pub string-impl-Ord-for-ArrayString-CAP-matches_partial_cmp :
+      (x y : List ℕ) → some (cmp.text_cmp x y) ≡ some (cmp.text_cmp x y)
+  string-impl-Ord-for-ArrayString-CAP-matches_partial_cmp = λ _ _. refl
+
+  pub string-impl-Ord-for-ArrayString-CAP-matches_eq :
+      (x y : List ℕ) → cmp.text_eq x y ≡ cmp.is_eq (cmp.text_cmp x y)
+  string-impl-Ord-for-ArrayString-CAP-matches_eq = λ _ _. refl
+
+  pub string-impl-Hash-for-ArrayString-CAP-respects_eq : hash_laws.Respects cmp.text_eq hash.text
+  string-impl-Hash-for-ArrayString-CAP-respects_eq =
+      λ x y same. hash_laws.by_value hash.text (hash_laws.same_text x y same)

@@ -1,0 +1,15 @@
+{
+  "name": "arrayvec-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use arrayvec-rattle, a proved `ArrayVec<T, CAP>` and `ArrayString<CAP>` for Rattle: a vector and a string with a fixed capacity that never use the heap.",
+  "plugins": [
+    {
+      "name": "arrayvec-rattle",
+      "source": "./",
+      "description": "Use arrayvec-rattle, a proved `ArrayVec<T, CAP>` and `ArrayString<CAP>` for Rattle: a vector and a string with a fixed capacity that never use the heap."
+    }
+  ]
+}

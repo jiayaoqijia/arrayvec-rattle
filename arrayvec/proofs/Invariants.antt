@@ -1,0 +1,102 @@
+-- Copyright 2026 The arrayvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only AND Apache-2.0
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.alloc.specs.Retaining {𝓁} use RetainsChanged
+from Rattle.core.specs.Traits.Iterator use Yields
+from Rattle.core.specs.Unsafe.Slot use contents
+from Rattle.core.specs.Unsafe.Slot.Owning use decode
+use Rattle.arrayvec.crate.given {𝓁} as asked_for
+from Rattle.arrayvec.crate.given {𝓁} use
+    ArrayVec-is_parametric-goal, into_iter-IntoIter-is_parametric-goal
+from Rattle.arrayvec.crate.proofs.Runs use Keeps
+from Rattle.arrayvec.specs.Dropping {𝓁} use OrDrops
+from RattleGenerated.Logic.Types.Forms {𝓁} use read_code
+from RattleOwnership.Ends use Ends
+from RattleOwnership.Model use Model, number, pair
+from native.List use get_elem?, length, length-map, take
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use none, none-ne-some, some, some-injective
+from std.Path use refl, sym, ◌≡◌
+
+-- Whether a slot is empty doesn't depend on how its value is read.
+-- This is from Rattle's tests/programs/by_hand/slots (Apache-2.0).
+stays_empty : {A B : Type 0} (f : Model → A) (g : Model → B) (π : Ends) (ms : List Model) (i : ℕ)
+    → get_elem? (map (decode (λ _. f) π) ms) i ≡ some none
+    → get_elem? (map (decode (λ _. g) π) ms) i ≡ some none
+stays_empty _ _ _ [] _ e = absurd (none-ne-some none e)
+stays_empty _ _ _ (number _ ∷ _) zero _ = refl
+stays_empty f _ _ (pair m _ ∷ _) zero e =
+    absurd (none-ne-some (f m) (sym (some-injective (some (f m)) none e)))
+stays_empty f g π (_ ∷ rest) (suc i) e = stays_empty f g π rest i e
+
+pub ArrayVec-is_parametric : ArrayVec-is_parametric-goal
+ArrayVec-is_parametric _ _ π read _ _ =
+    (λ it. record {
+      lower = record {
+        packed = (grind only (it.lower.packed.0, length-map),
+            λ i low high e. it.lower.packed.1 i low high (stays_empty read read_code π _ i e));
+      };
+    },
+      λ it. record {
+        lower = record {
+          packed = (grind only (it.lower.packed.0, length-map),
+              λ i low high e. it.lower.packed.1 i low high (stays_empty read_code read π _ i e));
+        };
+      })
+
+pub into_iter-IntoIter-is_parametric : into_iter-IntoIter-is_parametric-goal
+into_iter-IntoIter-is_parametric _ _ π read _ _ =
+    (λ it. record {
+      lower = record {
+        inside = grind only (it.lower.inside, length-map);
+        full = λ i low high e. it.lower.full i low high (stays_empty read read_code π _ i e);
+      };
+    },
+      λ it. record {
+        lower = record {
+          inside = grind only (it.lower.inside, length-map);
+          full = λ i low high e. it.lower.full i low high (stays_empty read_code read π _ i e);
+        };
+      })
+
+-- The slots that are left are as they were, and each value before `index` has been dropped.
+abbrev pub drop_range : (g : _) → asked_for.drop_range-given g
+drop_range g = record {
+  loop-index = λ now.
+      (now.args.start ≤ now.index × now.index ≤ now.end × (length now.slots.old ≡ length now.args.slots.old))
+      × ((i : ℕ) → (i < now.args.start) ⊎ (now.index ≤ i)
+          → get_elem? now.slots.old i ≡ get_elem? now.args.slots.old i)
+      × ((i : ℕ) (value : g.T.Value) → now.args.start ≤ i → i < now.index
+          → get_elem? now.args.slots.old i ≡ some (some value)
+          → g.T-Drop.dropped value);
+  loop-index-measure = λ now. now.end - now.index;
+}
+
+-- `done` are those that stay so far, and what `keep` makes of the `rest` comes after them.
+abbrev pub retaining-retain : (g : _) → asked_for.retaining-retain-given g
+retaining-retain g = record {
+  loop-index = λ now.
+      (now.kept ≤ now.index × now.index ≤ now.len)
+      × ((done : List g.T.Value) × (rest : List g.T.Value)
+          × Keeps now.slots.old 0 now.kept done
+          × Keeps now.slots.old now.index now.len rest
+          × ((later : List g.T.Value)
+              → RetainsChanged (OrDrops g.F-FnMut.post g.T-Drop.dropped) now.keep rest later
+              → RetainsChanged (OrDrops g.F-FnMut.post g.T-Drop.dropped) now.args.keep (contents (take now.len now.args.slots.old))
+                  (done ++ later)));
+  loop-index-measure = λ now. now.len - now.index;
+}
+
+abbrev pub traits-impl-ArrayVec-T-CAP-push_all : (g : _) → asked_for.traits-impl-ArrayVec-T-CAP-push_all-given g
+traits-impl-ArrayVec-T-CAP-push_all g = record {
+  loop-items = λ now.
+      (added : List g.T.Value)
+      × Yields g.I-Iterator.next_gives now.args.items added now.items
+      × (now.self.old ≡ now.args.self.old ++ added);
+}

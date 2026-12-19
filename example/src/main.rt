@@ -1,0 +1,48 @@
+// Copyright 2026 The arrayvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Keeps the last few readings in place, and proves which ones they are.
+
+use arrayvec::{ArrayString, ArrayVec};
+use std::fmt::Write;
+
+/// Adds a reading. If there are eight already, it forgets the oldest. It never panics.
+#[total]
+pub fn record(last: &mut ArrayVec<u32, 8>, reading: u32)
+    ensures { last.new ≡ specs.last_of 8 (last.old ++ [ reading ]) }
+{
+    if last.len() == last.capacity() {
+        last.remove(0);
+    }
+    last.push(reading);
+}
+
+/// Drops the odd ones.
+#[total]
+pub fn keep_even(readings: &mut ArrayVec<u32, 8>)
+    ensures { readings.new ≡ specs.evens readings.old }
+{
+    readings.retain(|x| *x % 2 == 0);
+}
+
+#[unconfined]
+fn main() {
+    let mut last = ArrayVec::new();
+    for reading in 1..=20 {
+        record(&mut last, reading);
+    }
+    assert!(last.as_slice() == &[13, 14, 15, 16, 17, 18, 19, 20]);
+
+    // There is no room for a ninth, so the vector gives it back.
+    assert!(last.try_push(21).unwrap_err().element() == 21);
+    keep_even(&mut last);
+    assert!(last.as_slice() == &[14, 16, 18, 20]);
+    println!("{last:?}");
+
+    let mut line: ArrayString<16> = ArrayString::new();
+    write!(line, "mean {}", 17).unwrap();
+    assert!(line.try_push_str(" of the even ones").is_err());
+    line.push('…');
+    assert!(line.len() == 10 && line.pop() == Some('…'));
+    println!("{line}");
+}

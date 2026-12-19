@@ -1,0 +1,15 @@
+-- Copyright 2026 The arrayvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌-◌
+from Rattle.arrayvec.specs.Lemmas {0} use passing
+from native.Bool use eqb
+from native.List use drop, length
+from std.List use List
+
+-- The last `count` items, or all if there are fewer.
+abbrev pub last_of : {A : Type 0} → (count : ℕ) → List A → List A
+last_of count items = drop (length items - count) items
+
+abbrev pub evens : List ℕ → List ℕ
+evens = passing λ x. eqb (x % 2) 0

@@ -1,0 +1,139 @@
+// Copyright 2026 The arrayvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Moves the elements out of an `ArrayVec`.
+
+use crate::{ArrayVec, drop_range};
+use std::fmt::{self, Debug, Formatter};
+use std::iter::FusedIterator;
+use std::marker::Model;
+use std::mem;
+use std::slot::{self, Slot};
+
+/// The slots from `start` up to `end` are full. A contract sees the elements that are left.
+pub struct IntoIter<T, const CAP: usize> {
+    slots: [Slot<T>; CAP],
+    start: usize,
+    end: usize,
+
+    ghost inside: { start ≤ end × end ≤ length slots },
+    ghost full: { specs.slot.AreFullIn slots start end },
+}
+
+impl<T, const CAP: usize> Model for IntoIter<T, CAP> {
+    ghost Value = { List T };
+    ghost IntoIter = { λ slots start end. specs.slot.contents (specs.slice.between slots start end) };
+}
+
+impl<T: Drop, const CAP: usize> Drop for IntoIter<T, CAP> {
+    ghost dropped = { λ elements. specs.vec.All elements T-Drop.dropped };
+
+    #[inline]
+    fn drop(&mut self) {
+        let start = self.start;
+        self.start = self.end;
+        drop_range(&mut self.slots, start, self.end);
+    }
+}
+
+/// Over the first `end` slots, which are full.
+#[inline]
+pub(crate) fn over<T, const CAP: usize>(slots: [Slot<T>; CAP], end: usize) -> IntoIter<T, CAP>
+    requires { end ≤ length slots × specs.slot.AreFullIn slots 0 end }
+    ensures { result ≡ specs.slot.contents (take end slots) }
+{
+    IntoIter { slots, start: 0, end }
+}
+
+impl<T, const CAP: usize> IntoIter<T, CAP> {
+    #[inline]
+    pub(crate) fn left(&self) -> usize
+        ensures is { result ≡ length self.now }
+        ensures fits { result ≤ CAP }
+    {
+        self.end - self.start
+    }
+
+    /// Those that are left.
+    #[inline]
+    pub fn as_slice(&self) -> &[T]
+        ensures { result.now ≡ self.now }
+    {
+        let slots: &[Slot<T>] = &self.slots;
+        slot::values(slots.split_at(self.end).0.split_at(self.start).1)
+    }
+}
+
+impl<T, const CAP: usize> Iterator for IntoIter<T, CAP> {
+    type Item = T;
+
+    ghost next_gives = { specs.iter.Lifted specs.iter.YieldsFirst };
+    ghost remaining = { specs.remaining.from_first λ it. it };
+
+    #[inline]
+    fn next(&mut self) -> Option<T> {
+        let index = self.start;
+        if index == self.end {
+            return None;
+        }
+        self.start = index + 1;
+        Some(self.slots[index].take())
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.left();
+        (len, Some(len))
+    }
+}
+
+impl<T, const CAP: usize> FusedIterator for IntoIter<T, CAP> {}
+
+impl<T, const CAP: usize> DoubleEndedIterator for IntoIter<T, CAP> {
+    ghost next_back_gives = { specs.iter.Lifted specs.iter.YieldsLast };
+    ghost remaining_back = { specs.remaining.from_last λ it. it };
+
+    #[inline]
+    fn next_back(&mut self) -> Option<T> {
+        if self.start == self.end {
+            return None;
+        }
+        let index = self.end - 1;
+        self.end = index;
+        Some(self.slots[index].take())
+    }
+}
+
+impl<T, const CAP: usize> ExactSizeIterator for IntoIter<T, CAP> {
+    ghost len_gives = { λ it len. len ≡ length it };
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.left()
+    }
+}
+
+impl<T: Debug, const CAP: usize> Debug for IntoIter<T, CAP> {
+    #[partial]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        self.as_slice().fmt(f)
+    }
+}
+
+impl<T: Drop, const CAP: usize> IntoIterator for ArrayVec<T, CAP> {
+    type Item = T;
+    type IntoIter = IntoIter<T, CAP>;
+
+    ghost into_iter_gives = { λ it made. made ≡ it };
+    ghost sized = { specs.remaining.as_itself length };
+
+    #[inline]
+    fn into_iter(mut self) -> IntoIter<T, CAP> {
+        let end = self.len;
+        self.len = 0;
+        let slots = mem::replace(&mut self.slots, slot::empty_array());
+        // It has no elements now, so there is nothing to drop.
+        mem::forget(self);
+        IntoIter { slots, start: 0, end }
+    }
+}

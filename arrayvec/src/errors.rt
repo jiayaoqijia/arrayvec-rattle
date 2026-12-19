@@ -1,0 +1,56 @@
+// Copyright 2026 The arrayvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::fmt::{self, Debug, Display, Formatter};
+use std::marker::Model;
+
+/// There was no room for this. A contract sees just the element.
+#[derive(Clone, Copy, Drop, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CapacityError<T = ()> {
+    element: T,
+}
+
+impl<T> Model for CapacityError<T> {
+    ghost Value = { T };
+    ghost CapacityError = { λ element. element };
+}
+
+impl<T> CapacityError<T> {
+    #[inline]
+    pub fn new(element: T) -> CapacityError<T>
+        ensures { result ≡ element }
+    {
+        CapacityError { element }
+    }
+
+    /// The element that didn't fit.
+    #[inline]
+    pub fn element(self) -> T
+        ensures { result ≡ self }
+    {
+        self.element
+    }
+
+    /// The same error without the element.
+    #[inline]
+    pub fn simplify(self) -> CapacityError
+    where
+        T: Drop,
+    {
+        CapacityError { element: () }
+    }
+}
+
+impl<T> Display for CapacityError<T> {
+    #[partial]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str("insufficient capacity")
+    }
+}
+
+impl<T> Debug for CapacityError<T> {
+    #[partial]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str("CapacityError: insufficient capacity")
+    }
+}

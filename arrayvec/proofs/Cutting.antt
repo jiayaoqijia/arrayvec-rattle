@@ -1,0 +1,241 @@
+-- Copyright 2026 The arrayvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of `drain`, which moves a run out and the tail down, and of clones that fill a new vector.
+from RattleGenerated.Prelude use ThisTarget
+mod Cutting {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.arrayvec.crate.proofs.Buffer {𝓁} use holds, packed_of, written
+from Rattle.arrayvec.crate.proofs.Runs use
+    Keeps, at_dropped, back_run, front_run, is_of, joined, kept_run, moved_run, same_run
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_front, at_take
+from Rattle.core.specs.Sequences.Slice use between
+from Rattle.core.specs.Traits.Clone use AreClones
+from Rattle.core.specs.Unsafe.Slot use Gains, IsOutside, contents, filled
+use Rattle.arrayvec.crate.needs {𝓁} as needs
+from native.List use drop, get_elem?, length, length-map, lengths, set, take
+from std.List use List, [], ◌++◌
+from std.Option use Option, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  -- What was moved to the front of other slots.
+  middle_run : {slots new : List (Option A)} {len : ℕ} {items : List A}
+      → Keeps slots 0 len items
+      → (start end count : ℕ) (rest : List (Option A))
+      → start ≤ end × end ≤ len × (count ≡ end - start)
+      → new ≡ take count (drop start slots) ++ rest
+      → Keeps new 0 count (between items start end)
+  middle_run {slots = slots} {new = new} keeps start end count rest facts is =
+      let part = take count (drop start slots) in
+      let size : length part ≡ count = grind only (lengths, keeps.1, facts) in
+      moved_run (back_run (front_run keeps end end (omega, facts.1)) start start (omega, facts.0)) 0 count
+        (omega only facts.2, grind only (lengths, size, ap length is)) λ i inside.
+          let small : i < count = omega only (inside, facts.2) in
+          let here : 0 + i ≡ i = omega in
+          ap (get_elem? new) here
+          ∙ ap (λ it. get_elem? it i) is
+          ∙ at_front part rest i (omega only (small, size))
+          ∙ at_take (drop start slots) count i small
+          ∙ at_dropped slots start i
+
+  -- What stays, once the tail has moved down over the `hole`.
+  closed : {slots gone new : List (Option A)} {len : ℕ} {items : List A}
+      → Keeps slots 0 len items
+      → (start end count : ℕ) (hole : List (Option A))
+      → start ≤ end × end ≤ len × (count ≡ end - start) × (length hole ≡ count)
+      → gone ≡ take start slots ++ (hole ++ drop count (drop start slots))
+      → length new ≡ length gone
+      → Gains gone new end start (len - end)
+      → ((i : ℕ) → IsOutside i start (len - end) → IsOutside i end (len - end)
+        → get_elem? new i ≡ get_elem? gone i)
+      → Keeps new 0 (len - count) (take start items ++ drop end items)
+  closed {slots = slots} {gone = gone} {new = new} {len = len} keeps start end count hole facts is same_size gains same =
+      let front = take start slots in
+      let tail = drop count (drop start slots) in
+      let front_size : length front ≡ start = grind only (lengths, keeps.1, facts) in
+      let size : length new ≡ length slots = grind only (lengths, ap length is, same_size, keeps.1, facts) in
+      same_run
+        (joined
+          (kept_run (front_run keeps start start (omega, omega only facts)) (omega only (size, keeps.1, facts)) λ i inside.
+            same i (λ above. absurd (omega only (inside, above))) (λ above. absurd (omega only (inside, above, facts)))
+            ∙ ap (λ it. get_elem? it i) is
+            ∙ at_front front (hole ++ tail) i (omega only (front_size, inside))
+            ∙ at_take slots start i inside.1)
+          (moved_run (back_run keeps end end (omega, facts.1)) start (start + (len - end))
+            (omega, omega only (size, keeps.1, facts)) λ i inside.
+              gains (start + i) omega (omega only inside)
+              ∙ ap (get_elem? gone) (let there : start + i - start + end ≡ end + i = omega in there)
+              ∙ ap (λ it. get_elem? it (end + i)) is
+              ∙ at_back front (hole ++ tail) (end + i) (count + i) (omega only (front_size, facts))
+              ∙ at_back hole tail (count + i) i (omega only facts)
+              ∙ at_dropped (drop start slots) count i
+              ∙ at_dropped slots start (count + i)
+              ∙ ap (get_elem? slots) (let place : start + (count + i) ≡ end + i = omega only facts in place)))
+        (omega only facts)
+
+
+pub impl-ArrayVec-T-CAP-cut_out-split_at_mut-requires : needs.impl-ArrayVec-T-CAP-cut_out-split_at_mut-requires-goal
+impl-ArrayVec-T-CAP-cut_out-split_at_mut-requires _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let fits : known.args.end ≤ old.len = omega only (known.requires.1, keeps.2) in
+    omega only (fits, known.count.is, keeps.1, known.ranges-fields_of-self.self-slots-length, known.empty_array-taken.range-length)
+
+pub impl-ArrayVec-T-CAP-cut_out-split_at_mut-2-requires : needs.impl-ArrayVec-T-CAP-cut_out-split_at_mut-2-requires-goal
+impl-ArrayVec-T-CAP-cut_out-split_at_mut-2-requires _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let fits : known.args.end ≤ old.len = omega only (known.requires.1, keeps.2) in
+    omega only (known.requires.0, fits, keeps.1)
+
+pub impl-ArrayVec-T-CAP-cut_out-split_at_mut-3-requires : needs.impl-ArrayVec-T-CAP-cut_out-split_at_mut-3-requires-goal
+impl-ArrayVec-T-CAP-cut_out-split_at_mut-3-requires _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let fits : known.args.end ≤ old.len = omega only (known.requires.1, keeps.2) in
+    grind only (lengths, known.requires.0, fits, keeps.1, known.count.is, known.split_at_mut-2.ensures.rest)
+
+pub impl-ArrayVec-T-CAP-cut_out-move_from-requires : needs.impl-ArrayVec-T-CAP-cut_out-move_from-requires-goal
+impl-ArrayVec-T-CAP-cut_out-move_from-requires _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let fits : known.args.end ≤ old.len = omega only (known.requires.1, keeps.2) in
+    let room : known.count.result ≤ length known.empty_array-taken.result =
+      omega only (fits, known.count.is, keeps.1, known.ranges-fields_of-self.self-slots-length, known.empty_array-taken.range-length) in
+    grind only (lengths, room, known.requires.0, fits, keeps.1, known.count.is, known.split_at_mut.ensures.front,
+      known.split_at_mut-2.ensures.rest, known.split_at_mut-3.ensures.front)
+
+pub impl-ArrayVec-T-CAP-cut_out-overflow_sub-len : needs.impl-ArrayVec-T-CAP-cut_out-overflow_sub-len-goal
+impl-ArrayVec-T-CAP-cut_out-overflow_sub-len _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let fits : known.args.end ≤ old.len = omega only (known.requires.1, keeps.2) in
+    fits
+
+pub impl-ArrayVec-T-CAP-cut_out-move_within-requires-clause-source_fits : needs.impl-ArrayVec-T-CAP-cut_out-move_within-requires-clause-source_fits-goal
+impl-ArrayVec-T-CAP-cut_out-move_within-requires-clause-source_fits _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let fits : known.args.end ≤ old.len = omega only (known.requires.1, keeps.2) in
+    omega only (fits, keeps.1, known.ranges-returned-self-slots.self-slots-length, known.ranges-fields_of-self.self-slots-length)
+
+pub impl-ArrayVec-T-CAP-cut_out-move_within-requires-clause-target_fits : needs.impl-ArrayVec-T-CAP-cut_out-move_within-requires-clause-target_fits-goal
+impl-ArrayVec-T-CAP-cut_out-move_within-requires-clause-target_fits _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let fits : known.args.end ≤ old.len = omega only (known.requires.1, keeps.2) in
+    omega only (fits, known.requires.0, keeps.1, known.ranges-returned-self-slots.self-slots-length, known.ranges-fields_of-self.self-slots-length)
+
+pub impl-ArrayVec-T-CAP-cut_out-overflow_sub-len-2 : needs.impl-ArrayVec-T-CAP-cut_out-overflow_sub-len-2-goal
+impl-ArrayVec-T-CAP-cut_out-overflow_sub-len-2 _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let fits : known.args.end ≤ old.len = omega only (known.requires.1, keeps.2) in
+    omega only (fits, known.count.is)
+
+pub impl-ArrayVec-T-CAP-cut_out-over-requires : needs.impl-ArrayVec-T-CAP-cut_out-over-requires-goal
+impl-ArrayVec-T-CAP-cut_out-over-requires _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let fits : known.args.end ≤ old.len = omega only (known.requires.1, keeps.2) in
+    let after = middle_run keeps known.args.start known.args.end known.count.result known.split_at_mut.result.1.new
+      (known.requires.0, fits, known.count.is) (
+        known.end-to
+        ∙ known.split_at_mut.ensures.writes_back
+        ∙ ap (λ it. it ++ known.split_at_mut.result.1.new) (
+          known.end-value-3.0
+          ∙ known.move_from.ensures.gains
+          ∙ known.split_at_mut-3.ensures.front
+          ∙ ap (take known.count.result) known.split_at_mut-2.ensures.rest)) in
+    packed_of after
+
+pub impl-ArrayVec-T-CAP-cut_out-returns-clause-takes : needs.impl-ArrayVec-T-CAP-cut_out-returns-clause-takes-goal
+impl-ArrayVec-T-CAP-cut_out-returns-clause-takes _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let fits : known.args.end ≤ old.len = omega only (known.requires.1, keeps.2) in
+    let after = middle_run keeps known.args.start known.args.end known.count.result known.split_at_mut.result.1.new
+      (known.requires.0, fits, known.count.is) (
+        known.end-to
+        ∙ known.split_at_mut.ensures.writes_back
+        ∙ ap (λ it. it ++ known.split_at_mut.result.1.new) (
+          known.end-value-3.0
+          ∙ known.move_from.ensures.gains
+          ∙ known.split_at_mut-3.ensures.front
+          ∙ ap (take known.count.result) known.split_at_mut-2.ensures.rest)) in
+    known.over.ensures.value ∙ sym (is_of after)
+
+pub impl-ArrayVec-T-CAP-cut_out-invariant_of-self : needs.impl-ArrayVec-T-CAP-cut_out-invariant_of-self-goal
+impl-ArrayVec-T-CAP-cut_out-invariant_of-self _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let fits : known.args.end ≤ old.len = omega only (known.requires.1, keeps.2) in
+    let three = known.split_at_mut-3 in
+    let hole = three.result.0.new in
+    let source : known.split_at_mut-2.result.1.old ≡ drop known.args.start old.slots = known.split_at_mut-2.ensures.rest in
+    let after = closed keeps known.args.start known.args.end known.count.result hole
+      (known.requires.0, fits, known.count.is,
+        grind only (lengths, fits, keeps.1, known.requires.0, known.count.is, ap length known.end-value.0,
+          known.borrow-move_from.length, three.ensures.front, source))
+      (known.end-from
+        ∙ known.split_at_mut-2.ensures.writes_back
+        ∙ ap (λ it. it ++ known.split_at_mut-2.result.1.new) (known.end-value-2.0 ∙ known.split_at_mut-2.ensures.front)
+        ∙ ap (λ it. take known.args.start old.slots ++ it) (
+          known.end-value-2.1.0
+          ∙ three.ensures.writes_back
+          ∙ ap (λ it. hole ++ it) (
+            known.end-value.1.0 ∙ three.ensures.rest ∙ ap (drop known.count.result) source)))
+      (known.ranges-returned-self-slots-2.self-slots-length ∙ sym known.ranges-returned-self-slots.self-slots-length)
+      known.move_within.ensures.gains known.move_within.ensures.keeps in
+    record { packed = packed_of after; }
+
+pub impl-ArrayVec-T-CAP-cut_out-returns-clause-keeps : needs.impl-ArrayVec-T-CAP-cut_out-returns-clause-keeps-goal
+impl-ArrayVec-T-CAP-cut_out-returns-clause-keeps _ known =
+    let old = known.fields_of-self in
+    let keeps = holds known.invariant_of-self.packed old.is in
+    let fits : known.args.end ≤ old.len = omega only (known.requires.1, keeps.2) in
+    let three = known.split_at_mut-3 in
+    let hole = three.result.0.new in
+    let source : known.split_at_mut-2.result.1.old ≡ drop known.args.start old.slots = known.split_at_mut-2.ensures.rest in
+    let after = closed keeps known.args.start known.args.end known.count.result hole
+      (known.requires.0, fits, known.count.is,
+        grind only (lengths, fits, keeps.1, known.requires.0, known.count.is, ap length known.end-value.0,
+          known.borrow-move_from.length, three.ensures.front, source))
+      (known.end-from
+        ∙ known.split_at_mut-2.ensures.writes_back
+        ∙ ap (λ it. it ++ known.split_at_mut-2.result.1.new) (known.end-value-2.0 ∙ known.split_at_mut-2.ensures.front)
+        ∙ ap (λ it. take known.args.start old.slots ++ it) (
+          known.end-value-2.1.0
+          ∙ three.ensures.writes_back
+          ∙ ap (λ it. hole ++ it) (
+            known.end-value.1.0 ∙ three.ensures.rest ∙ ap (drop known.count.result) source)))
+      (known.ranges-returned-self-slots-2.self-slots-length ∙ sym known.ranges-returned-self-slots.self-slots-length)
+      known.move_within.ensures.gains known.move_within.ensures.keeps in
+    known.end-self ∙ sym (is_of after)
+
+
+-- ---- Clones in new slots
+
+pub traits-clones_in_slots-returns-clause-full : needs.traits-clones_in_slots-returns-clause-full-goal
+traits-clones_in_slots-returns-clause-full _ known =
+    let cloned = known.clone_from.ensures.value in
+    let after = written cloned.0 known.split_at_mut.result.1.new
+      (known.end-all
+        ∙ known.split_at_mut.ensures.writes_back
+        ∙ ap (λ it. it ++ known.split_at_mut.result.1.new) (known.end-value.0 ∙ cloned.1))
+      (grind only (lengths, length-map cloned.0 some, ap length cloned.1, known.borrow-clone_from.length, known.requires,
+        known.split_at_mut.ensures.front, known.empty_array-slots.range-length, known.len.ensures.value)) in
+    packed_of after
+
+pub traits-clones_in_slots-returns-clause-clones : needs.traits-clones_in_slots-returns-clause-clones-goal
+traits-clones_in_slots-returns-clause-clones g known =
+    let cloned = known.clone_from.ensures.value in
+    let after = written cloned.0 known.split_at_mut.result.1.new
+      (known.end-all
+        ∙ known.split_at_mut.ensures.writes_back
+        ∙ ap (λ it. it ++ known.split_at_mut.result.1.new) (known.end-value.0 ∙ cloned.1))
+      (grind only (lengths, length-map cloned.0 some, ap length cloned.1, known.borrow-clone_from.length, known.requires,
+        known.split_at_mut.ensures.front, known.empty_array-slots.range-length, known.len.ensures.value)) in
+    subst (AreClones g.T-Clone.is_clone known.args.items.now) (is_of after) cloned.2

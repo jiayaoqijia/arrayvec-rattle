@@ -1,0 +1,113 @@
+-- Copyright 2026 The arrayvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of the iterator over elements in place.
+from RattleGenerated.Prelude use ThisTarget
+mod Moving {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, drop_next, take_next
+use Rattle.arrayvec.crate.needs {𝓁} as needs
+from Rattle.arrayvec.crate.proofs.Runs use
+    Keeps, back_run, front_run, full_by, full_of, is_of, item_in, keeps_of, kept_run, run_of,
+    slot_at, unfilled
+from native.List use drop, get_elem?, length, lengths, set, take, take_of_length-le
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  -- The first slot of the run is taken.
+  after_first : {slots : List (Option A)} {start end : ℕ} {items : List A}
+      → Keeps slots start end items → ¬ (start ≡ end) → (left : Option A)
+      → Keeps (set slots start left) (start + 1) end (drop 1 items)
+  after_first {slots = slots} {start = start} {end = end} keeps some_left left =
+      kept_run (back_run keeps (start + 1) 1 (refl, omega only (keeps.0, some_left)))
+        (grind only (lengths, keeps.1)) λ i inside.
+          at_set_other slots start i left (omega only inside)
+
+  pub first_of : {slots : List (Option A)} {start end : ℕ} {items : List A} {slot : Option A} {x : A}
+      → Keeps slots start end items → ¬ (start ≡ end)
+      → get_elem? slots start ≡ some slot → slot ≡ some x
+      → items ≡ x ∷ drop 1 items
+  first_of {items = items} keeps some_left found is =
+      let here = item_in keeps 0 _ omega (omega only (keeps.0, keeps.2, some_left)) (found ∙ ap some is) in
+      drop_next items 0 here
+
+  -- The last slot of the run is taken.
+  after_last : {slots : List (Option A)} {start end : ℕ} {items : List A}
+      → Keeps slots start end items → ¬ (start ≡ end) → (at : ℕ) → at ≡ end - 1 → (left : Option A)
+      → Keeps (set slots at left) start at (take (length items - 1) items)
+  after_last {slots = slots} {items = items} keeps some_left at is left =
+      kept_run (front_run keeps at (length items - 1) (omega only (keeps.0, keeps.2, some_left, is), omega only is))
+        (grind only (lengths, keeps.1, is)) λ i inside.
+          at_set_other slots at i left (omega only inside)
+
+  last_of : {slots : List (Option A)} {start end : ℕ} {items : List A} {slot : Option A} {x : A}
+      → Keeps slots start end items → ¬ (start ≡ end) → (at : ℕ) → at ≡ end - 1
+      → get_elem? slots at ≡ some slot → slot ≡ some x
+      → items ≡ take (length items - 1) items ++ [ x ]
+  last_of {items = items} keeps some_left at is_last found is =
+      let k = length items - 1 in
+      let here = item_in keeps k at (omega only (keeps.0, keeps.2, some_left, is_last))
+        (omega only (keeps.0, keeps.2, some_left)) (found ∙ ap some is) in
+      sym (take_of_length-le items omega) ∙ take_next items k here
+
+pub into_iter-impl-IntoIter-T-CAP-left-returns-clause-is : needs.into_iter-impl-IntoIter-T-CAP-left-returns-clause-is-goal
+into_iter-impl-IntoIter-T-CAP-left-returns-clause-is _ known =
+    let keeps = keeps_of known.invariant_of-self.inside known.invariant_of-self.full known.fields_of-self.is in
+    omega only (keeps.0, keeps.2)
+
+pub into_iter-impl-Drop-for-IntoIter-T-CAP-drop-returns : needs.into_iter-impl-Drop-for-IntoIter-T-CAP-drop-returns-goal
+into_iter-impl-Drop-for-IntoIter-T-CAP-drop-returns _ known i x found =
+    let keeps = keeps_of known.invariant_of-self.inside known.invariant_of-self.full known.fields_of-self.is in
+    let start = known.fields_of-self.start in
+    known.drop_range.ensures.drops (start + i) x omega (omega only (at_bound known.args.self i found, keeps.2))
+      (slot_at keeps i (start + i) found refl)
+
+pub into_iter-impl-Iterator-for-IntoIter-T-CAP-next-invariant_of-self : needs.into_iter-impl-Iterator-for-IntoIter-T-CAP-next-invariant_of-self-goal
+into_iter-impl-Iterator-for-IntoIter-T-CAP-next-invariant_of-self _ known =
+    let keeps = keeps_of known.invariant_of-self.inside known.invariant_of-self.full known.fields_of-self.is in
+    let after = after_first keeps known.if-index-end.is known.borrow-take.new in
+    record { inside = (after.0, after.1); full = full_of after; }
+
+pub into_iter-impl-Iterator-for-IntoIter-T-CAP-next-returns : needs.into_iter-impl-Iterator-for-IntoIter-T-CAP-next-returns-goal
+into_iter-impl-Iterator-for-IntoIter-T-CAP-next-returns _ known =
+    let keeps = keeps_of known.invariant_of-self.inside known.invariant_of-self.full known.fields_of-self.is in
+    let after = after_first keeps known.if-index-end.is known.borrow-take.new in
+    record {
+      lower =
+        first_of keeps known.if-index-end.is known.element-self-slots.is known.take.ensures.value
+        ∙ ap (λ rest. known.take.result ∷ rest) (is_of after ∙ sym known.end-self);
+    }
+
+pub into_iter-impl-DoubleEndedIterator-for-IntoIter-T-CAP-next_back-invariant_of-self : needs.into_iter-impl-DoubleEndedIterator-for-IntoIter-T-CAP-next_back-invariant_of-self-goal
+into_iter-impl-DoubleEndedIterator-for-IntoIter-T-CAP-next_back-invariant_of-self _ known =
+    let keeps = keeps_of known.invariant_of-self.inside known.invariant_of-self.full known.fields_of-self.is in
+    let after = after_last keeps known.if-start-end.is known.index.result known.index.is known.borrow-take.new in
+    record { inside = (after.0, after.1); full = full_of after; }
+
+pub into_iter-impl-DoubleEndedIterator-for-IntoIter-T-CAP-next_back-returns : needs.into_iter-impl-DoubleEndedIterator-for-IntoIter-T-CAP-next_back-returns-goal
+into_iter-impl-DoubleEndedIterator-for-IntoIter-T-CAP-next_back-returns _ known =
+    let keeps = keeps_of known.invariant_of-self.inside known.invariant_of-self.full known.fields_of-self.is in
+    let after = after_last keeps known.if-start-end.is known.index.result known.index.is known.borrow-take.new in
+    record {
+      lower =
+        last_of keeps known.if-start-end.is known.index.result known.index.is known.element-self-slots.is
+          known.take.ensures.value
+        ∙ ap (λ rest. rest ++ [ known.take.result ]) (is_of after ∙ sym known.end-self);
+    }
+
+pub into_iter-impl-IntoIter-T-CAP-as_slice-values-requires : needs.into_iter-impl-IntoIter-T-CAP-as_slice-values-requires-goal
+into_iter-impl-IntoIter-T-CAP-as_slice-values-requires _ known =
+    let keeps = keeps_of known.invariant_of-self.inside known.invariant_of-self.full known.fields_of-self.is in
+    full_by keeps (known.split_at-2.ensures.rest ∙ ap (drop known.fields_of-self.start) known.split_at.ensures.front)
+
+pub into_iter-impl-IntoIter-T-CAP-as_slice-returns : needs.into_iter-impl-IntoIter-T-CAP-as_slice-returns-goal
+into_iter-impl-IntoIter-T-CAP-as_slice-returns _ known =
+    let keeps = keeps_of known.invariant_of-self.inside known.invariant_of-self.full known.fields_of-self.is in
+    unfilled (
+      sym known.values.ensures.value
+      ∙ known.split_at-2.ensures.rest
+      ∙ ap (drop known.fields_of-self.start) known.split_at.ensures.front
+      ∙ run_of keeps)

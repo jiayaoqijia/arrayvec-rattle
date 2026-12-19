@@ -1,0 +1,462 @@
+// Copyright 2026 The arrayvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A vector and a string that keep up to `CAP` elements or bytes in place, and never use the heap.
+//!
+//! They do what `ArrayVec` and `ArrayString` of the Rust crate `arrayvec` do. A contract sees the list of the
+//! elements, or of the text's bytes.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod errors;
+mod into_iter;
+mod retaining;
+mod string;
+mod traits;
+
+pub use errors::CapacityError;
+pub use into_iter::IntoIter;
+pub use string::ArrayString;
+
+use std::marker::{Model, Unconditional};
+use std::mem;
+use std::ops::{Range, RangeBounds};
+use std::slot::{self, Slot};
+use core::slice;
+
+/// The first `len` slots are full.
+pub struct ArrayVec<T, const CAP: usize> {
+    slots: [Slot<T>; CAP],
+    len: usize,
+
+    ghost packed: { len ≤ length slots × specs.slot.AreFullIn slots 0 len },
+}
+
+impl<T, const CAP: usize> Model for ArrayVec<T, CAP> {
+    ghost Value = { List T };
+    ghost ArrayVec = { λ slots len. specs.slot.contents (take len slots) };
+}
+
+impl<T, const CAP: usize> ArrayVec<T, CAP> {
+    #[inline]
+    pub fn new() -> ArrayVec<T, CAP>
+        ensures { result ≡ [] }
+    {
+        ArrayVec { slots: slot::empty_array(), len: 0 }
+    }
+
+    #[inline]
+    fn from_array(items: [T; CAP]) -> ArrayVec<T, CAP>
+        ensures { result ≡ items }
+    {
+        ArrayVec { slots: slot::from_array(items), len: CAP }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures is { result ≡ length self.now }
+        ensures fits { result ≤ CAP }
+    {
+        self.len
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.len == 0
+    }
+
+    /// How many elements fit, which is always `CAP`.
+    #[inline]
+    pub fn capacity(&self) -> usize
+        ensures is { result ≡ CAP }
+        ensures fits { length self.now ≤ CAP }
+    {
+        self.slots.len()
+    }
+
+    #[inline]
+    pub fn is_full(&self) -> bool
+        ensures { result ≡ eqb (length self.now) CAP }
+    {
+        self.len == CAP
+    }
+
+    /// How many more elements fit.
+    #[inline]
+    pub fn remaining_capacity(&self) -> usize
+        ensures { length self.now + result ≡ CAP }
+    {
+        self.capacity() - self.len()
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[T]
+        ensures { result.now ≡ self.now }
+    {
+        let slots: &[Slot<T>] = &self.slots;
+        slot::values(slots.split_at(self.len).0)
+    }
+
+    #[inline]
+    pub fn as_mut_slice(&mut self) -> &mut [T]
+        ensures before { result.old ≡ self.old }
+        ensures after { self.new ≡ result.new }
+    {
+        let slots: &mut [Slot<T>] = &mut self.slots;
+        slot::values_mut(slots.split_at_mut(self.len).0)
+    }
+
+    /// Adds an element at the end. It panics if there is no room.
+    #[inline]
+    pub fn push(&mut self, element: T)
+        ensures adds { self.new ≡ self.old ++ [ element ] }
+        ensures had_room { length self.old < CAP }
+        panics_only_if { length self.old ≡ CAP }
+    {
+        if self.len() >= CAP {
+            panic!("insufficient capacity");
+        }
+        self.put(element);
+    }
+
+    /// Adds an element at the end. If there is no room, it gives the element back.
+    #[inline]
+    pub fn try_push(&mut self, element: T) -> Result<(), CapacityError<T>>
+        ensures {
+            elim result [
+                | Ok _ ↦ length self.old < CAP × (self.new ≡ self.old ++ [ element ])
+                | Err refused ↦ (length self.old ≡ CAP) × (refused ≡ element) × (self.new ≡ self.old)
+            ]
+        }
+    {
+        if self.len() >= CAP {
+            return Err(CapacityError::new(element));
+        }
+        self.put(element);
+        Ok(())
+    }
+
+    #[inline]
+    fn put(&mut self, element: T)
+        requires { length self.old ≢ CAP }
+        ensures { self.new ≡ self.old ++ [ element ] }
+    {
+        self.slots[self.len].put(element);
+        self.len += 1;
+    }
+
+    #[inline]
+    pub fn pop(&mut self) -> Option<T>
+        ensures last { result ≡ specs.get_elem? self.old (length self.old - 1) }
+        ensures rest { self.new ≡ take (length self.old - 1) self.old }
+        ensures some { result ≡ None → length self.old ≡ 0 }
+    {
+        if self.len == 0 {
+            return None;
+        }
+        self.len -= 1;
+        Some(self.slots[self.len].take())
+    }
+
+    /// Puts an element before the one at `index`. It panics if `index` is past the end, or if there is no room.
+    pub fn insert(&mut self, index: usize, element: T)
+        ensures adds { self.new ≡ take index self.old ++ (element ∷ drop index self.old) }
+        ensures had_room { length self.old < CAP × index ≤ length self.old }
+        panics_only_if { length self.old < index ⊎ (length self.old ≡ CAP) }
+    {
+        if index > self.len() || self.len() >= CAP {
+            panic!("index exceeds length, or insufficient capacity");
+        }
+        self.put_at(index, element);
+    }
+
+    /// The same, but it gives the element back if there is no room. It panics if `index` is past the end.
+    pub fn try_insert(&mut self, index: usize, element: T) -> Result<(), CapacityError<T>>
+        ensures inside { index ≤ length self.old }
+        ensures {
+            elim result [
+                | Ok _ ↦ length self.old < CAP × (self.new ≡ take index self.old ++ (element ∷ drop index self.old))
+                | Err refused ↦ (length self.old ≡ CAP) × (refused ≡ element) × (self.new ≡ self.old)
+            ]
+        }
+        panics_only_if { length self.old < index }
+    {
+        if index > self.len() {
+            panic!("index exceeds length");
+        }
+        if self.len() >= CAP {
+            return Err(CapacityError::new(element));
+        }
+        self.put_at(index, element);
+        Ok(())
+    }
+
+    #[inline]
+    fn put_at(&mut self, index: usize, element: T)
+        requires { index ≤ length self.old × (length self.old ≢ CAP) }
+        ensures { self.new ≡ take index self.old ++ (element ∷ drop index self.old) }
+    {
+        let len = self.len;
+        slot::move_within(&mut self.slots, index, index + 1, len - index);
+        self.slots[index].put(element);
+        self.len = len + 1;
+    }
+
+    /// Removes the element at `index`, and moves the later ones down. It panics if there is none.
+    #[inline]
+    pub fn remove(&mut self, index: usize) -> T
+        ensures value { specs.slice.HasAt self.old index result }
+        ensures rest { self.new ≡ take index self.old ++ drop (index + 1) self.old }
+        panics_only_if { length self.old ≤ index }
+    {
+        if index >= self.len() {
+            panic!("index out of bounds");
+        }
+        self.take_at(index)
+    }
+
+    /// The same, but it gives `None` if there is no element at `index`.
+    #[inline]
+    pub fn pop_at(&mut self, index: usize) -> Option<T>
+        ensures {
+            elim result [
+                | Some element ↦
+                    specs.slice.HasAt self.old index element
+                    × (self.new ≡ take index self.old ++ drop (index + 1) self.old)
+                | None ↦ length self.old ≤ index × (self.new ≡ self.old)
+            ]
+        }
+    {
+        if index >= self.len() {
+            return None;
+        }
+        Some(self.take_at(index))
+    }
+
+    #[inline]
+    fn take_at(&mut self, index: usize) -> T
+        requires { index < length self.old }
+        ensures value { specs.slice.HasAt self.old index result }
+        ensures rest { self.new ≡ take index self.old ++ drop (index + 1) self.old }
+    {
+        let len = self.len;
+        let element = self.slots[index].take();
+        slot::move_within(&mut self.slots, index + 1, index, len - index - 1);
+        self.len = len - 1;
+        element
+    }
+
+    /// Removes the element at `index`, and puts the last one in its place. It panics if there is none.
+    #[inline]
+    pub fn swap_remove(&mut self, index: usize) -> T
+        ensures value { specs.slice.HasAt self.old index result }
+        ensures rest { self.new ≡ specs.vec.swap_remove self.old index result }
+        panics_only_if { length self.old ≤ index }
+    {
+        if index >= self.len() {
+            panic!("index out of bounds");
+        }
+        self.swap_out(index)
+    }
+
+    /// The same, but it gives `None` if there is no element at `index`.
+    #[inline]
+    pub fn swap_pop(&mut self, index: usize) -> Option<T>
+        ensures {
+            elim result [
+                | Some element ↦
+                    specs.slice.HasAt self.old index element
+                    × (self.new ≡ specs.vec.swap_remove self.old index element)
+                | None ↦ length self.old ≤ index × (self.new ≡ self.old)
+            ]
+        }
+    {
+        if index >= self.len() {
+            return None;
+        }
+        Some(self.swap_out(index))
+    }
+
+    #[inline]
+    fn swap_out(&mut self, index: usize) -> T
+        requires { index < length self.old }
+        ensures value { specs.slice.HasAt self.old index result }
+        ensures rest { self.new ≡ specs.vec.swap_remove self.old index result }
+    {
+        let len = self.len;
+        let last = self.slots[len - 1].take();
+        self.len = len - 1;
+        if index == len - 1 {
+            return last;
+        }
+        mem::replace(self.slots[index].get_mut(), last)
+    }
+
+    /// Copies all of `other` to the end. If it doesn't fit, nothing changes.
+    #[inline]
+    pub fn try_extend_from_slice(&mut self, other: &[T]) -> Result<(), CapacityError>
+    where
+        T: Copy,
+        ensures {
+            elim result [
+                | Ok _ ↦ length self.old + length other.now ≤ CAP × (self.new ≡ self.old ++ other.now)
+                | Err _ ↦ CAP < length self.old + length other.now × (self.new ≡ self.old)
+            ]
+        }
+    {
+        let count = other.len();
+        if count > self.remaining_capacity() {
+            return Err(CapacityError::new(()));
+        }
+        if count == 0 {
+            return Ok(());
+        }
+        let slots: &mut [Slot<T>] = &mut self.slots;
+        core::slot::copy_from(slots.split_at_mut(self.len).1.split_at_mut(count).0, other);
+        self.len += count;
+        Ok(())
+    }
+
+    #[inline]
+    fn take_array(&mut self) -> [T; CAP]
+        requires { length self.old ≡ CAP }
+        ensures takes { result ≡ self.old }
+        ensures empties { self.new ≡ [] }
+    {
+        self.len = 0;
+        core::slot::take_array(&mut self.slots)
+    }
+
+    /// Moves everything to a new vector, and leaves this one empty.
+    #[inline]
+    pub fn take(&mut self) -> ArrayVec<T, CAP>
+        ensures takes { result ≡ self.old }
+        ensures empties { self.new ≡ [] }
+    {
+        mem::replace(self, ArrayVec::new())
+    }
+
+    /// Removes the elements in this range, and gives them in order.
+    ///
+    /// They are gone from here at once, and not only when the iterator is dropped. It panics unless the range fits.
+    pub fn drain<R: RangeBounds<usize> + Drop>(&mut self, range: R) -> IntoIter<T, CAP>
+        ensures {
+            specs.bound.Picks (R-RangeBounds.starts_at range) (R-RangeBounds.ends_at range) (length self.old)
+                λ start end.
+                  (result ≡ specs.slice.between self.old start end) × (self.new ≡ take start self.old ++ drop end self.old)
+        }
+        panics_only_if {
+            specs.bound.Misses (R-RangeBounds.starts_at range) (R-RangeBounds.ends_at range) (length self.old) (λ _ _. ⊤)
+            ⊎ R-RangeBounds.start_bound-allows this-call (record { now = range }) panic
+            ⊎ R-RangeBounds.end_bound-allows this-call (record { now = range }) panic
+            ⊎ R-Drop.drop-allows this-call range panic
+        }
+    {
+        let Range { start, end } = slice::range(range, ..self.len());
+        self.cut_out(start, end)
+    }
+
+    fn cut_out(&mut self, start: usize, end: usize) -> IntoIter<T, CAP>
+        requires { start ≤ end × end ≤ length self.old }
+        ensures takes { result ≡ specs.slice.between self.old start end }
+        ensures keeps { self.new ≡ take start self.old ++ drop end self.old }
+    {
+        let len = self.len;
+        let count = end - start;
+        let mut taken = slot::empty_array::<T, CAP>();
+        let (from, to): (&mut [Slot<T>], &mut [Slot<T>]) = (&mut self.slots, &mut taken);
+        slot::move_from(to.split_at_mut(count).0, from.split_at_mut(start).1.split_at_mut(count).0);
+        slot::move_within(&mut self.slots, end, start, len - end);
+        self.len = len - count;
+        into_iter::over(taken, count)
+    }
+}
+
+impl<T: Drop, const CAP: usize> ArrayVec<T, CAP> {
+    /// Drops all but the first `len` elements, from front to back.
+    #[inline]
+    pub fn truncate(&mut self, len: usize)
+        ensures keeps { self.new ≡ take len self.old }
+        ensures drops { specs.vec.AllFrom len self.old T-Drop.dropped }
+    {
+        let end = self.len;
+        if len >= end {
+            return;
+        }
+        self.len = len;
+        drop_range(&mut self.slots, len, end);
+    }
+
+    #[inline]
+    pub fn clear(&mut self)
+        ensures empties { self.new ≡ [] }
+        ensures drops { specs.vec.All self.old T-Drop.dropped }
+    {
+        self.truncate(0);
+    }
+
+    /// The array, if all `CAP` elements are there. Otherwise it gives the vector back.
+    pub fn into_inner(mut self) -> Result<[T; CAP], ArrayVec<T, CAP>>
+        ensures {
+            elim result [
+                | Ok items ↦ (length self ≡ CAP) × (items ≡ self)
+                | Err same ↦ length self < CAP × (same ≡ self)
+            ]
+        }
+    {
+        if self.len() < CAP {
+            return Err(self);
+        }
+        let items = self.take_array();
+        // It has no elements now, so there is nothing to drop.
+        mem::forget(self);
+        Ok(items)
+    }
+
+    /// Keeps the elements that `keep` wants, in order, as it left them. It drops each of the others at once.
+    pub fn retain<F: FnMut(&mut T) -> bool + Unconditional + Drop>(&mut self, keep: F)
+        ensures retains { specs.retaining.RetainsChanged F-FnMut.post keep self.old self.new }
+        ensures drops {
+            specs.retaining.RetainsChanged (specs.OrDrops F-FnMut.post T-Drop.dropped) keep self.old self.new
+        }
+    {
+        let len = self.len;
+        self.len = 0;
+        self.len = retaining::retain(&mut self.slots, len, keep);
+    }
+}
+
+impl<T: Drop, const CAP: usize> Drop for ArrayVec<T, CAP> {
+    ghost dropped = { λ elements. specs.vec.All elements T-Drop.dropped };
+
+    #[inline]
+    fn drop(&mut self) {
+        self.truncate(0);
+    }
+}
+
+/// Drops the values from the index `start` up to `end`.
+#[inline]
+pub(crate) fn drop_range<T: Drop>(slots: &mut [Slot<T>], start: usize, end: usize)
+    requires { start ≤ end × end ≤ length slots.old }
+    requires full { specs.slot.AreFullIn slots.old start end }
+    ensures len { length slots.new ≡ length slots.old }
+    ensures keeps { take start slots.new ≡ take start slots.old }
+    ensures drops {
+        (index : ℕ) (value : T) → start ≤ index → index < end
+        → specs.get_elem? slots.old index ≡ Some (Some value)
+        → T-Drop.dropped value
+    }
+{
+    if !mem::needs_drop::<T>() {
+        return;
+    }
+    let mut index = start;
+    while index < end {
+        slots[index].clear();
+        index += 1;
+    }
+}
